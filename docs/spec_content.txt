@@ -1,0 +1,1232 @@
+Detailed Project Specification (PS)
+Astrak — Equipment Deployment, Utilization and Maintenance Management System
+Primary Objective: Develop a centralized platform for managing construction equipment across multiple projects and sites, with role-based access control, intelligent operational insights, and preventive maintenance monitoring.
+1. Project Overview
+1.1 Introduction
+Astrak is a web-based equipment management platform designed to improve the visibility, allocation, utilization, movement tracking, and maintenance of plant and construction equipment deployed across multiple infrastructure projects.
+Construction companies frequently manage large fleets of equipment distributed across geographically separated project sites. Equipment may be available in a central pool, allocated to a project, actively operating, temporarily idle, under inspection, undergoing repairs, or awaiting redeployment.
+Astrak will provide a centralized source of information that allows authorized personnel to track the complete lifecycle of equipment from registration and deployment to maintenance, relocation, redeployment, and eventual decommissioning.
+The platform will incorporate Artificial Intelligence (AI) to assist users in identifying equipment availability, recommending suitable equipment for project requirements, detecting underutilization, forecasting potential maintenance needs where sufficient data exists, and generating operational summaries.
+The application must combine reliable rule-based operations with AI-assisted decision support. Critical equipment records, permissions, allocation approvals, operating-hour calculations, and maintenance thresholds must remain deterministic and auditable.
+1.2 Problem Statement
+Without a centralized equipment management system, organizations can face difficulties in:
+Identifying the current location and operational status of equipment.
+Determining which equipment is available for an upcoming project requirement.
+Tracking equipment allocation, relocation, and release dates.
+Recording equipment operating hours across different project assignments.
+Identifying idle or underutilized equipment.
+Monitoring maintenance intervals and equipment repair histories.
+Planning equipment redeployment across projects.
+Maintaining reliable records of operational decisions.
+Generating timely, accurate reports for management.
+Astrak aims to address these challenges through centralized recordkeeping, workflow automation, role-based access, analytics, and AI-assisted recommendations.
+1.3 Project Objectives
+Maintain a centralized equipment master database.
+Track equipment allocation across projects and sites.
+Record the complete movement and deployment history of every equipment unit.
+Monitor equipment status, utilization, and operating hours.
+Generate preventive maintenance alerts every 250 operating hours, according to the applicable maintenance schedule.
+Maintain repair, inspection, and maintenance records.
+Support project-wise equipment demand and availability planning.
+Provide role-specific dashboards and permissions.
+Incorporate AI to assist with equipment planning, maintenance insights, anomaly detection, and natural-language reporting.
+Generate searchable, filterable, exportable operational reports.
+Maintain an audit trail of significant user actions.
+Provide a responsive, secure, professional interface suitable for desktop and mobile browsers.
+2. Scope of the Application
+2.1 Core Modules
+The initial functional version must include:
+Authentication and authorization.
+Role-based access control.
+Equipment master management.
+Project and site management.
+Equipment allocation and release.
+Equipment movement history.
+Operating-hour and utilization tracking.
+Preventive maintenance monitoring.
+Repair and maintenance management.
+Equipment requirement planning.
+Notifications and alerts.
+Dashboards and analytics.
+Search, filtering, and reporting.
+Audit logs.
+AI-assisted operational intelligence.
+2.2 Advanced Features
+The following capabilities should be implemented where technically feasible after the core workflows work reliably:
+AI-powered equipment allocation recommendations.
+Predictive maintenance risk estimation.
+Natural-language querying of authorized operational data.
+AI-generated management summaries.
+Idle equipment detection and redeployment suggestions.
+Intelligent equipment demand-versus-availability analysis.
+AI-assisted maintenance report summarization.
+Forecasting of equipment demand and utilization.
+The application must not present speculative AI outputs as verified facts.
+3. User Roles and Access Control
+Astrak must implement role-based access control (RBAC). Different users must see different dashboards and have different permissions depending on their operational responsibilities.
+Access must be enforced on the backend, not merely by hiding buttons or pages in the frontend.
+3.1 Role 1 — Super Administrator
+Purpose: Manage the application itself.
+Permissions:
+Create, activate, suspend, and deactivate user accounts.
+Assign roles and permitted project/site access.
+Configure system-wide settings and notification rules.
+Manage equipment categories and configurable master data.
+View all authorized organizational equipment and projects.
+View audit logs and security-related events.
+Configure AI feature availability and usage restrictions.
+Review system health and data quality.
+Manage notification templates and escalation settings.
+Restrictions:
+Cannot erase audit history through ordinary interface operations.
+Destructive operations must require explicit confirmation.
+Role changes and privileged actions must be logged.
+3.2 Role 2 — Project Director
+Purpose: Manage the equipment fleet across projects.
+Permissions:
+Create and update equipment records.
+View fleet-wide equipment availability.
+Allocate equipment to projects.
+Approve or reject allocation requests, subject to workflow configuration.
+Initiate equipment transfers and release workflows.
+Review utilization and movement history.s
+View maintenance status and repair history.
+Create and manage equipment requirement plans.
+Access fleet-wide reports and analytics.
+View AI recommendations and accept, reject, or modify them.
+Monitor idle equipment and maintenance alerts.
+Restrictions:
+Cannot create or promote super administrators.
+Cannot modify security settings unless separately authorized.
+Cannot bypass mandatory maintenance or allocation constraints.
+3.3 Role 3 — Project Manager
+Purpose: Manage equipment requirements and deployment within assigned projects.
+Permissions:
+View equipment allocated to assigned projects and sites.
+Create equipment requirement requests.
+Specify required equipment types, quantities, dates, duration, and priority.
+Request allocation, transfer, extension, or release of equipment.
+View project-level utilization.
+Record or review equipment release requirements.
+View relevant maintenance status and expected availability.
+Receive project-specific notifications.
+Use AI to summarize project equipment status and recommend possible allocation options.
+Restrictions:
+Cannot independently allocate fleet equipment outside the permitted approval workflow.
+Cannot access unrelated projects unless explicitly authorized.
+Cannot edit finalized maintenance records without an authorized correction workflow.
+3.4 Role 4 — Site Engineer / Site Supervisor
+Purpose: Maintain accurate on-site equipment records.
+Permissions:
+View equipment assigned to authorized sites.
+Record equipment arrival and departure.
+Submit operating-hour readings.
+Update operational observations and permitted status fields.
+Report breakdowns, defects, and inspection requirements.
+Record idle periods and reasons.
+Upload permitted inspection evidence or supporting documents.
+View upcoming maintenance alerts.
+Request equipment transfers or releases.
+Review equipment history for the assigned site.
+Restrictions:
+Cannot directly modify global equipment master records.
+Cannot approve their own restricted allocation requests.
+Cannot close maintenance work orders unless granted the appropriate permission.
+Cannot alter historical operating-hour readings without a correction process.
+3.5 Role 5 — Maintenance Engineer
+Purpose: Manage preventive maintenance, inspections, and repairs.
+Permissions:
+View equipment requiring maintenance or inspection.
+Review equipment operating hours and maintenance history.
+Create maintenance work orders.
+Record maintenance tasks, findings, parts, remarks, and readings.
+Update permitted maintenance workflow statuses.
+Record equipment sent for repair and returned to service.
+Record completed maintenance readings.
+Recommend the next service date or operating-hour threshold.
+View AI-generated maintenance risk indicators and supporting evidence.
+Receive maintenance notifications.
+Restrictions:
+Cannot mark equipment as available while an unresolved safety-critical maintenance hold remains.
+Cannot change historical operating-hour data without authorization.
+Cannot alter the system's maintenance interval globally unless granted that permission.
+3.6 Role 6 — Senior Management / Read-Only Analyst
+Purpose: Monitor business performance and make strategic decisions.
+Permissions:
+View organization-wide or explicitly authorized dashboards.
+View equipment availability and utilization metrics.
+Review project-wise equipment allocation.
+View maintenance expenditure and downtime metrics when those records exist.
+Access utilization, movement, maintenance, and demand reports.
+View AI-generated management summaries.
+Export authorized reports.
+Compare equipment utilization across projects.
+Restrictions:
+Cannot create, edit, allocate, release, or decommission equipment.
+Cannot approve transactions unless assigned an additional authorized role.
+Cannot access sensitive personal or administrative information without explicit permission.
+3.7 Role 7 — AI Assistant / Automated System
+This is a system capability, not a human login role.
+The AI component may:
+Analyze authorized equipment data.
+Generate recommendations and summaries.
+Identify potential data inconsistencies.
+Suggest maintenance priorities.
+Recommend equipment for a requirement.
+Generate draft reports.
+Trigger notifications through approved backend workflows.
+The AI component must not receive unrestricted administrative privileges. It must use explicitly permitted backend services and scoped data access.
+It must not independently approve allocations, change roles, falsify operating-hour records, close maintenance work orders, or override maintenance restrictions.
+3.8 Role-Permission Matrix
+Capability
+Admin
+Project Director
+Project Manager
+Site Supervisor
+Maintenance Engineer
+Management
+Manage users and roles
+Yes
+No
+No
+No
+No
+No
+Manage equipment master
+Yes
+Yes
+Limited
+No
+Limited
+No
+View fleet-wide status
+Yes
+Yes
+No*
+No*
+Limited
+Yes
+Request equipment
+Yes
+Yes
+Yes
+Yes
+No
+No
+Approve allocation
+Configurable
+Yes
+Configurable
+No
+No
+No
+Record site readings
+Yes
+Yes
+Limited
+Yes
+Yes
+No
+Manage maintenance
+Configurable
+Oversight
+View
+Report issues
+Yes
+View
+View AI insights
+Yes
+Yes
+Project scope
+Site scope
+Maintenance scope
+Yes
+Export reports
+Yes
+Yes
+Project scope
+Limited
+Maintenance scope
+Yes
+View audit logs
+Yes
+Yes
+Limited
+No
+Limited
+Limited
+*Project managers and site supervisors must be restricted to their assigned projects and sites unless an explicit additional permission grants broader visibility.
+Implementation requirement: Support permission checks at both the API and data-query levels. A user must not be able to access unauthorized records by changing an ID in a URL or API request.
+4. Authentication and Account Management
+The application must include:
+Login and logout.
+Secure password hashing.
+User activation and deactivation.
+Password reset workflow.
+Role and project/site assignment.
+Session management.
+Access-denied handling.
+Login attempt monitoring and rate limiting.
+Automatic session expiration.
+Audit logging for privileged account changes.
+Public self-registration should be disabled by default. Administrators should create accounts or issue authorized invitations.
+Each user profile should contain:
+User ID.
+Full name.
+Work email or username.
+Role.
+Assigned projects and sites.
+Account status.
+Last login timestamp.
+Creation and modification timestamps.
+The application must use least-privilege access: users receive only the permissions required for their assigned duties.
+5. Equipment Master Management
+This module is the foundation of Astrak.
+5.1 Equipment Registration
+Each equipment unit must have a unique equipment ID.
+Suggested fields:
+Equipment ID.
+Equipment name.
+Equipment category.
+Equipment type.
+Manufacturer.
+Make and model.
+Serial number, where applicable.
+Registration or asset tag.
+Ownership type: owned, leased, or hired.
+Capacity and technical specifications.
+Date of acquisition or onboarding.
+Current project.
+Current site or equipment pool.
+Current operational status.
+Current operating-hour reading.
+Last maintenance date.
+Last maintenance-hour reading.
+Next maintenance threshold.
+Responsible department.
+Supporting documents.
+Remarks.
+Record creation and modification timestamps.
+Sensitive asset identifiers must be visible only to authorized users where necessary.
+5.2 Equipment Statuses
+The application must support these statuses:
+Available.
+Allocated.
+In Use.
+Idle.
+Under Inspection.
+Under Repair.
+Under Preventive Maintenance.
+Awaiting Deployment.
+Decommissioned.
+In-Transport
+Status transitions must follow defined business rules. For example, equipment under repair cannot be assigned to an active project as operational equipment until it has been cleared for service.
+5.3 Equipment Detail Page
+Every equipment unit must have a dedicated detail page containing:
+Identification and specifications.
+Current location and assignment.
+Operational status.
+Current and cumulative operating hours.
+Maintenance progress.
+Active work orders.
+Upcoming requirements and commitments.
+Complete movement history.
+Allocation history.
+Maintenance and repair history.
+Attachments.
+Relevant AI-generated insights.
+Audit history, where authorized.
+6. Project and Site Management
+Astrak must support multiple projects, each with one or more sites.
+6.1 Project Records
+Fields:
+Project ID.
+Project name.
+Project description.
+Project location.
+Start and expected completion dates.
+Project manager.
+Status: planned, active, on hold, completed, or cancelled.
+Associated sites.
+Equipment requirements.
+Relevant remarks.
+Total No of allocated Equipments.
+6.2 Site Records
+Fields:
+Site ID.
+Site name.
+Associated project.
+Location.
+Site supervisor.
+Site status.
+Equipments currently present.
+Pending equipment requirements.
+6.3 Access Scoping
+Project managers should see their assigned projects. Site supervisors should see their assigned sites. Plant managers may access multiple projects according to their authorization.
+Equipment must not be simultaneously committed to incompatible active assignments.
+7. Equipment Allocation and Deployment
+This module manages the process of assigning equipment to project requirements.
+7.1 Allocation Workflow
+An authorized user creates an equipment requirement.
+Astrak checks available equipment.
+The system filters equipment by type, operational status, location, and availability dates.
+The AI assistant may recommend suitable candidates and explain its reasoning.
+An authorized project director reviews the options.
+The allocation request is approved or rejected according to configured permissions.
+The system records the assignment, dates, project, site, and responsible personnel.
+Equipment is marked as allocated or awaiting deployment.
+Site personnel confirm arrival and deployment.
+The equipment's operational status is updated as appropriate.
+7.2 Allocation Fields
+Allocation ID.
+Equipment ID.
+Project ID.
+Site ID.
+Requested by.
+Approved by.
+Allocation date.
+Planned deployment date.
+Expected release date.
+Actual release date.
+Allocation status.
+Responsible personnel.
+Reason for allocation.
+Remarks.
+7.3 Allocation Statuses
+Draft.
+Submitted.
+Under Review.
+Approved.
+Rejected.
+Scheduled.
+Dispatched.
+Deployed.
+Release Requested.
+Released.
+Cancelled.
+7.4 Business Rules
+An equipment unit cannot be double-booked for overlapping active assignments.
+Equipment under repair or preventive maintenance cannot be allocated for operational use.
+Allocation approval must be enforced by the backend.
+Every approval or rejection must be logged.
+Allocation dates must be validated.
+Release and redeployment must update equipment availability consistently.
+AI recommendations must never count as approval.
+8. Equipment Movement History
+Astrak must maintain a chronological record of equipment movement between project sites, central equipment pools, storage areas, and repair facilities.
+Each movement record must include:
+Movement ID.
+Equipment ID.
+Previous location.
+Destination location.
+Movement date and time.
+Reason for movement.
+Requested by.
+Approved by, where required.
+Dispatch confirmation.
+Arrival confirmation.
+Movement status.
+Supporting notes or documents.
+Movement statuses should include:
+Requested.
+Approved.
+In Transit.
+Received.
+Cancelled.
+The system must retain historical records instead of overwriting the previous location without traceability.
+9. Operating Hours and Utilization Tracking
+9.1 Operating-Hour Records
+Each operating-hour submission must contain:
+Equipment ID.
+Reading date and time.
+Previous accepted reading.
+New reading.
+Operating hours recorded during the period.
+Project and site.
+Submitted by.
+Verification status.
+Supporting remarks.
+9.2 Validation Rules
+Operating-hour readings cannot be negative.
+A new reading cannot be lower than the previous accepted reading unless an authorized meter-reset, meter-replacement, or correction workflow is used.
+Duplicate submissions must be detected.
+Corrections must retain the original reading and the reason for the correction.
+Only verified readings should affect official maintenance calculations.
+The source of a reading must be recorded, such as manual entry or imported data.
+9.3 Utilization Metrics
+The dashboard should calculate:
+Total recorded operating hours.
+Project-wise operating hours.
+Hours since last maintenance.
+Utilization percentage.
+Idle duration.
+Downtime duration.
+Average daily or weekly operating hours.
+Equipment usage by category.
+Utilization percentage must use an explicitly defined denominator, such as available scheduled operating hours. If scheduled hours are unavailable, the application must not invent a utilization percentage.
+10. Preventive Maintenance Management
+Preventive maintenance monitoring is a mandatory core feature.
+10.1 Maintenance Interval
+The application must generate a preventive maintenance awareness notification after every 250 operating hours, subject to the applicable equipment maintenance schedule.
+The interval must be configurable by authorized administrators or maintenance managers when equipment-specific schedules differ.
+10.2 Calculation
+For a standard 250-hour maintenance cycle:
+Current Reading = latest verified operating-hour reading.
+Last Maintenance Reading = accepted reading recorded at the last completed maintenance.
+Hours Since Maintenance = Current Reading − Last Maintenance Reading.
+Hours Until Next Maintenance = 250 − Hours Since Maintenance.
+The system must support cumulative maintenance cycles and must not repeatedly calculate the next threshold from the original lifetime reading.
+10.3 Alert Levels
+Suggested default alert thresholds:
+Normal: More than 50 hours remaining.
+Upcoming: 50 or fewer hours remaining.
+Due: Maintenance threshold reached.
+Overdue: Threshold exceeded without recorded completion.
+Maintenance in Progress: An active maintenance work order exists.
+Completed: Maintenance has been recorded and verified.
+These alert bands should be configurable. The actual 250-hour interval remains the default business requirement.
+10.4 Maintenance Workflow
+A verified operating-hour reading is recorded.
+The system recalculates hours since the last maintenance.
+The system determines the next threshold and alert status.
+An alert is created when a configured threshold is reached.
+The maintenance engineer reviews the alert.
+A maintenance work order is created or linked.
+The equipment is placed under the appropriate maintenance restriction when required.
+Maintenance personnel record work performed and the final meter reading.
+An authorized user verifies completion.
+The next maintenance cycle is calculated.
+10.5 Maintenance Record Fields
+Maintenance ID.
+Equipment ID.
+Maintenance type.
+Reason or issue.
+Work-order creation date.
+Scheduled date.
+Start and completion timestamps.
+Operating-hour reading at maintenance.
+Work performed.
+Parts or materials used, if recorded.
+Technician or service provider.
+Maintenance status.
+Downtime.
+Next maintenance threshold.
+Verification details.
+Remarks and attachments.
+AI may assist with prioritization and summarization, but the rule-based maintenance calculation must remain authoritative.
+11. Repair and Breakdown Management
+Users must be able to report breakdowns and track repair progress.
+11.1 Breakdown Reporting
+A breakdown report should contain:
+Equipment ID.
+Reporting user.
+Date and time reported.
+Project and site.
+Problem description.
+Severity.
+Equipment operating-hour reading.
+Safety implications.
+Supporting images or documents.
+Immediate action taken.
+11.2 Repair Statuses
+Reported.
+Awaiting Inspection.
+Diagnosis in Progress.
+Awaiting Parts.
+Under Repair.
+Awaiting Verification.
+Completed.
+Returned to Service.
+Cancelled.
+Equipment availability must be updated consistently with the repair workflow. An unresolved safety-critical issue must prevent the equipment from being presented as ready for normal deployment.
+AI may summarize fault reports or suggest possible inspection categories, but it must not certify equipment as safe.
+12. Equipment Requirement Planning
+This module allows projects to request equipment for current or future work.
+12.1 Requirement Fields
+Requirement ID.
+Project and site.
+Requested equipment type.
+Quantity required.
+Required date.
+Expected duration.
+Priority.
+Requesting user.
+Business justification.
+Requirement status.
+Available quantity.
+Shortfall quantity.
+Potentially suitable equipment.
+Approval details.
+12.2 Requirement Planning Workflow
+A project manager submits a requirement.
+Astrak checks the equipment inventory and known commitments.
+The system identifies potential equipment matches.
+AI may rank feasible candidates and explain trade-offs.
+The project director reviews availability and recommendations.
+The request is approved, partially fulfilled, rejected, or escalated.
+Confirmed allocations update availability calculations.
+The system notifies relevant users.
+The application must distinguish confirmed availability from equipment that is only expected to become available.
+13. Artificial Intelligence Integration
+AI must be a meaningful part of Astrak, integrated into existing workflows rather than added only as a generic chatbot.
+13.1 AI Architecture and Multi-Provider Integration
+Astrak must implement a centralized AI service layer that supports integration with multiple Large Language Model (LLM) APIs. The purpose is to maintain AI functionality when one provider is temporarily unavailable, overloaded, rate-limited, or experiencing service disruptions.
+The application must support a configurable list of AI providers, with a primary provider and one or more fallback providers. If the primary provider cannot process a request, Astrak should automatically attempt an appropriate fallback provider without requiring the user to submit the request again.
+13.1.1 Multi-Provider Failover
+The AI service must support:
+Multiple configurable LLM API providers.
+A designated primary provider and ordered fallback providers.
+Automatic fallback when a provider returns a rate-limit response, temporary server error, timeout, or other eligible transient failure.
+Configurable request timeouts and retry limits.
+Exponential backoff for temporary failures, respecting provider retry instructions where applicable.
+Circuit-breaker logic to temporarily avoid repeatedly calling an unhealthy provider.
+Logging of provider selection, failures, retries, latency, and final request status.
+A clear error message when all configured providers are unavailable.
+Optional provider health monitoring and recovery to the primary provider when it becomes available again.
+Fallback must be bounded to avoid excessive retries, unnecessary API costs, and long waiting times.
+13.1.2 Shared Rules and Consistent Behaviour
+Every AI provider must operate under the same centralized Astrak rules, permissions, constraints, and output requirements.
+The application must not maintain separate business rules for individual AI providers. All providers must use a common AI orchestration layer that defines:
+System instructions and task-specific prompts.
+Role-based access control and project/site data restrictions.
+Equipment eligibility and allocation rules.
+Maintenance calculations and the 250-operating-hour notification requirement.
+Data validation and grounding requirements.
+Safety restrictions and human approval requirements.
+Response formats and output validation.
+Rules against fabricated equipment records, readings, availability, approvals, or maintenance information.
+Restrictions on consequential actions and unauthorized database modifications.
+Provider-specific adapters may translate requests and responses into the common internal format, but they must not change Astrak's business logic or grant a provider additional permissions.
+13.1.3 Request Processing Workflow
+The user initiates an AI-assisted operation.
+Astrak authenticates the user and verifies their permissions.
+The backend retrieves only the data that the user is authorized to access.
+The centralized AI orchestration layer prepares the request using the applicable shared instructions and rules.
+The primary LLM provider receives the request.
+If the provider encounters an eligible failure, Astrak retries or switches to the next configured provider according to the failover policy.
+The returned response is normalized and validated against the expected output format and business constraints.
+The application returns the result to the user and records relevant operational metadata.
+If the result proposes an equipment allocation or another consequential action, the normal application approval workflow remains mandatory.
+13.1.4 Provider Configuration and Security
+API keys must be stored securely on the backend using environment variables or an appropriate secrets manager.
+API credentials must never be exposed to the frontend.
+Providers must be configurable without rewriting the core application.
+Provider-specific models, timeouts, retry limits, and availability settings should be configurable.
+The application must support disabling an unavailable or unsuitable provider.
+Requests and responses must be handled consistently across providers.
+Sensitive client information must not be sent to an external provider unless the relevant data-sharing arrangements and authorization permit it.
+Provider failures must not interrupt core equipment-management functionality.
+Where practical, provider usage and costs should be monitored.
+13.1.5 Response Consistency and Validation
+Different LLMs may produce different wording or recommendations even when they receive the same instructions. Astrak must therefore enforce consistency through shared rules, structured outputs, and deterministic backend validation rather than assuming all models will behave identically.
+For operations such as equipment eligibility, availability, maintenance thresholds, and permission checks, the backend remains the authoritative source of truth.
+An AI provider must never override a validated backend result or bypass a required approval.
+13.1.6 Acceptance Criteria
+The multi-provider AI integration is complete when:
+At least two configurable LLM providers can be integrated.
+The application can switch to a fallback provider when the primary provider experiences an eligible temporary failure.
+The user does not need to resubmit the same request manually during an automatic fallback.
+All providers receive requests governed by the same centralized Astrak instructions and applicable authorization rules.
+Provider responses are validated before being displayed or used in a workflow.
+Provider-specific failures are logged without exposing API keys or sensitive information.
+If every provider fails, the application reports the failure gracefully and preserves core application functionality.
+No provider can bypass role-based permissions, maintenance restrictions, or mandatory human approvals.
+13.2 AI Feature A — Intelligent Equipment Allocation
+Purpose: Recommend suitable equipment for a project requirement.
+Inputs:
+Required equipment category and specifications.
+Project and site.
+Required dates and duration.
+Equipment availability.
+Current location.
+Operational condition.
+Maintenance status.
+Existing commitments.
+Estimated relocation requirements, where known.
+The system should first filter out equipment that is unavailable, incompatible, committed to another assignment, or restricted by maintenance or safety status.
+AI may then rank eligible candidates using criteria such as:
+Equipment suitability.
+Availability during the requested period.
+Proximity to the destination.
+Expected transfer effort or cost, if reliable data exists.
+Historical utilization.
+Maintenance readiness.
+Output:
+Ranked equipment candidates.
+Explanation for each recommendation.
+Availability status and relevant dates.
+Important constraints.
+Alternative candidates.
+Missing information that may affect the recommendation.
+Critical rule: Eligibility and availability must be determined using backend business rules. The LLM must not invent availability or override those rules.
+13.3 AI Feature B — Predictive Maintenance Insights
+Purpose: Identify equipment that may require attention before a breakdown occurs.
+Potential inputs:
+Operating-hour history.
+Maintenance frequency.
+Repair records.
+Breakdown history.
+Equipment age, if available.
+Recorded fault patterns.
+Downtime history.
+Outputs may include:
+Equipment with repeated breakdowns.
+Equipment approaching a maintenance threshold.
+Repeated maintenance patterns.
+Potential maintenance priorities.
+Suggested inspection questions.
+Supporting historical evidence.
+Implementation stages:
+Initial prototype: Rule-based risk indicators and AI-generated explanations based on actual recorded data.
+Advanced stage: Statistical or machine-learning predictions trained and evaluated on sufficiently large, representative historical datasets.
+The system must not claim to predict failures accurately without validated data and model evaluation. If data is insufficient, it should explicitly state that reliable prediction is unavailable.
+The existing 250-hour rule remains independent of predictive AI.
+13.4 AI Feature C — Idle Equipment and Redeployment Recommendations
+Purpose: Identify equipment that may be suitable for redeployment.
+The system should detect equipment with prolonged recorded idle periods and compare it against pending requirements at other sites.
+AI outputs may include:
+Potentially underutilized equipment.
+Duration of recorded inactivity.
+Projects that may require the equipment.
+Possible redeployment options.
+Relevant maintenance or transport constraints.
+A suggested next action.
+The application must distinguish verified idle periods from missing or stale operating-hour data.
+AI must not automatically move or reassign equipment.
+13.5 AI Feature D — Natural-Language Operations Assistant
+Astrak should provide an AI assistant through which authorized users can ask questions about operational records in natural language.
+Example questions:
+"Which equipment units require maintenance soon?"
+"Show available excavators for the next two weeks."
+"Which equipment has been idle for more than seven days?"
+"Summarize equipment deployment at this project."
+"Which maintenance work orders remain open?"
+"Which equipment units have exceeded their maintenance thresholds?"
+"Compare utilization across my assigned projects."
+"Summarize equipment movement over the last month."
+The assistant should translate requests into validated, permission-scoped data queries and present results in readable text, tables, or charts.
+Requirements:
+Answers must be grounded in actual application records.
+Users must only receive information they are authorized to access.
+Time periods and calculation definitions must be explicit.
+The assistant must state when no matching records exist.
+Missing information must not be fabricated.
+Sensitive fields must be excluded unless the user is authorized.
+Generated queries must be validated before execution.
+Database writes must not be executed directly through generated SQL or model output.
+The AI assistant must not be treated as a substitute for the normal application interface.
+13.6 AI Feature E — Automated Management Summaries
+AI should generate concise operational summaries using authorized dashboard metrics.
+Examples:
+Weekly fleet utilization summary.
+Maintenance backlog summary.
+Project-wise equipment availability summary.
+Idle equipment summary.
+Equipment movement summary.
+Outstanding requirements and potential shortages.
+Each summary must identify the reporting period and distinguish actual metrics from AI-generated interpretations.
+13.7 AI Feature F — Maintenance Report Summarization
+Where permitted maintenance reports or service notes are uploaded, AI may:
+Summarize the reported issue.
+Extract dates, equipment identifiers, and recorded readings.
+Identify recurring fault descriptions.
+Organize information into a draft maintenance summary.
+Highlight missing fields or inconsistencies.
+Extracted information must be treated as a draft until confirmed by an authorized user.
+13.8 AI Feature G — Anomaly and Data-Quality Detection
+AI-assisted or rule-based checks may identify:
+Unexpected operating-hour changes.
+Duplicate maintenance records.
+Repeated equipment assignments.
+Missing movement confirmations.
+Unusually long repair periods.
+Conflicting equipment statuses.
+Missing maintenance readings.
+Deterministic validation should handle obvious errors. AI may help explain less obvious patterns, but flagged anomalies must be reviewed rather than automatically treated as confirmed errors.
+13.9 AI Transparency and Safety
+Every AI-generated recommendation should include, where applicable:
+Recommendation.
+Reasoning based on available records.
+Supporting data.
+Data freshness.
+Important constraints.
+Confidence or uncertainty indicator, where meaningfully calibrated.
+Suggested human action.
+The AI must not:
+Invent operating hours, maintenance records, equipment locations, or approvals.
+Override role-based access.
+Make irreversible changes without authorization.
+Mark equipment safe or fit for operation.
+Automatically approve critical allocation or maintenance decisions.
+Claim predictive accuracy that has not been validated.
+expose confidential operational data to unauthorized users.
+14. Notifications and Alerts
+Astrak must include an in-app notification center.
+Supported alerts should include:
+Upcoming maintenance.
+Maintenance due or overdue.
+New breakdown reports.
+Work orders awaiting action.
+Equipment awaiting deployment.
+Allocation approval requests.
+Upcoming release dates.
+Overdue releases.
+Equipment idle beyond a configured duration.
+Equipment requirement shortfalls.
+Repair completion.
+AI-generated insights requiring human review.
+Notifications should include the equipment or requirement reference, relevant date, severity, and suggested next action.
+Users should be able to mark notifications as read and open the relevant record.
+Email notifications may be added as an advanced capability. Alerts must not depend solely on AI: maintenance threshold notifications should be generated by deterministic application logic.
+15. Dashboards and Analytics
+The dashboard must change according to the signed-in user's role and authorized data scope.
+15.1 Super Administrator Dashboard
+Total registered users.
+Active and inactive accounts.
+Equipment and project overview.
+System-level alerts.
+Recent privileged actions.
+Data-quality warnings.
+15.2 Project Director Dashboard
+Total equipment.
+Available equipment.
+Allocated equipment.
+All projects
+Equipment in use.
+Idle equipment.
+Equipment under maintenance or repair.
+Maintenance due and overdue.
+Pending allocation approvals.
+Upcoming equipment releases.
+Pending project requirements.
+AI-generated fleet insights.
+15.3 Project Manager Dashboard
+Equipments allocated to assigned project.
+Equipments currently deployed.
+Equipments availability and utilization.
+Equipments next maintainance.
+Pending requirements.
+Upcoming release dates.
+Open breakdowns and maintenance constraints.
+AI-generated project summary.
+15.4 Site Supervisor Dashboard
+Equipment present at the assigned site.
+Equipment currently in use or idle.
+Pending operating-hour submissions.
+Equipment requiring inspection.
+Open breakdown reports.
+Upcoming maintenance.
+Pending movement confirmations.
+15.5 Maintenance Engineer Dashboard
+Maintenance due and overdue.
+Open work orders.
+Equipment under repair.
+Equipment awaiting inspection.
+Equipment awaiting verification.
+Upcoming service requirements.
+Repeated fault patterns.
+AI-generated maintenance insights.
+15.6 Management Dashboard
+Fleet-wide availability.
+Utilization trends.
+Project-wise equipment distribution.
+Idle equipment.
+Maintenance backlog.
+Downtime trends.
+Equipment demand versus availability.
+AI-generated executive summary.
+Charts must be based on actual data and use clearly labelled units, reporting periods, and calculation definitions.
+16. Search, Filtering, and Reporting
+The application must provide global search where authorized and contextual search within each module.
+Filters should include:
+Equipment ID.
+Equipment category and type.
+Project.
+Site.
+Location.
+Operational status.
+Ownership type.
+Maintenance status.
+Allocation status.
+Date range.
+Utilization category.
+Reports must include:
+Equipment inventory.
+Equipment allocation.
+Equipment movement history.
+Operating-hour history.
+Utilization analysis.
+Maintenance due and overdue.
+Repair and breakdown history.
+Project equipment requirements.
+Idle equipment.
+Audit activity, for authorized users.
+Support CSV or Excel exports and PDF reports where technically feasible.
+Export permissions must follow the same authorization rules as the corresponding screens. Exports must respect applied filters and must not leak unauthorized records.
+17. Equipment Lifecycle View
+Every equipment unit should have a chronological lifecycle timeline showing events such as:
+Equipment registration.
+Allocation request.
+Allocation approval.
+Dispatch.
+Site arrival.
+Operational use.
+Idle periods.
+Movement to another site.
+Inspection.
+Maintenance.
+Breakdown.
+Repair.
+Return to service.
+Redeployment.
+Decommissioning.
+Each event should include its timestamp, source record, responsible user, and relevant notes.
+Historical events must be preserved for traceability.
+18. Document Management
+Where technically feasible, authorized users should be able to attach documents to equipment and operational records.
+Supported document types may include:
+Inspection reports.
+Maintenance records.
+Service notes.
+Equipment manuals.
+Repair documentation.
+Permitted supporting images.
+Requirements:
+Validate file types and file sizes.
+Restrict access to authorized users.
+Store files securely.
+Prevent uploaded files from being executed as code.
+Associate files with specific equipment or workflow records.
+Record upload metadata.
+Avoid uploading confidential client documents into external AI services without explicit authorization.
+AI document summarization should be limited to permitted files and must produce reviewable draft outputs.
+19. Audit Trail
+Astrak must maintain an audit log for important operations.
+Record:
+User or service identity.
+Action performed.
+Record type and identifier.
+Timestamp.
+Previous value, where appropriate.
+New value, where appropriate.
+Reason for changes when required.
+Approval or rejection outcome.
+Relevant request or correlation identifier.
+Important auditable operations include:
+User creation and role changes.
+Equipment creation and modification.
+Allocation approvals.
+Movement records.
+Operating-hour corrections.
+Maintenance completion.
+Repair status changes.
+Equipment decommissioning.
+Report exports.
+AI-assisted decisions that lead to consequential workflow actions.
+Audit logs must be protected against ordinary user modification and deletion.
+20. Recommended Application Architecture
+Use a modular, maintainable architecture. Do not generate the entire application as one large frontend file or a monolithic backend file.
+A suitable initial architecture is:
+Frontend: React.
+Language: JavaScript.
+UI: Responsive component-based interface.
+Backend: Node.js with Express.
+Database: MongoDB.
+Authentication: Secure session-based authentication or appropriately implemented token-based authentication.
+AI integration: Backend service adapter for a configurable LLM provider.
+Charts: A suitable React charting library.
+File storage: Secure local storage for development or private object storage for deployment.
+Testing: Automated backend tests and frontend workflow tests.
+Deployment: Environment-based configuration.
+This is a proposed implementation stack, not a restriction imposed by the client letter. The chosen stack may be adjusted before development if there is a clear technical reason.
+20.3 Frontend Generation and Integration Workflow
+Development must be coordinated between two AI tools with clearly separated responsibilities. Both tools must receive this complete specification so that they share the same understanding of Astrak’s features, terminology, roles, permissions, and operational rules. The specification is the source of truth; neither tool may independently redefine requirements or invent conflicting architecture.
+Phase 1 — API-first planning (coding LLM owns this phase): Before either tool implements features, the coding LLM must inspect the specification and produce a versioned API contract for the frontend and backend to share. The contract must define endpoint paths, HTTP methods, purpose, authentication, role/permission requirements, query parameters, request bodies, response schemas, validation rules, status codes, error format, pagination/filtering where relevant, and representative request/response examples. It must also define shared data types, enums, identifiers, date/time formats, and conventions. Resolve material ambiguities before implementation and record assumptions rather than silently inventing requirements. The contract must cover all required screens and workflows, including equipment, projects/sites, allocations and transfers, operating hours/utilization, maintenance and 250-hour alerts, requirements/planning, dashboards/reports, users/roles, and AI features.
+Phase 2 — Parallel implementation: Give Antigravity this specification plus the approved API contract. Antigravity owns the frontend UI and interaction design: page layouts, navigation, reusable components, responsive styling, forms, tables, dashboards, and user-facing states. It may use mock data, but mock objects and interactions must follow the API contract exactly. Antigravity must not implement a separate backend or invent new endpoint/data formats. In parallel, the coding LLM owns database design, backend services, authentication, server-side role-based access control, validation, persistence, business rules, AI provider integration, and automated backend/API tests. The coding LLM must not rebuild or replace the Antigravity frontend.
+Phase 3 — Contract checks and handoff: Before integration, compare the frontend’s API calls and mock data against the approved contract and check backend responses against the same schemas. If a requirement or contract mismatch is discovered, update the contract first, then align both sides. Keep the contract and any changes documented in the repository (for example, an OpenAPI file plus concise setup notes). Do not let either tool make incompatible unilateral changes.
+Phase 4 — Integrate the existing frontend: The coding LLM must work with the actual Antigravity-generated frontend source and connect its screens to the implemented endpoints. Replace mock data with real API calls, connect authentication/session handling, enforce role-aware UI visibility, and implement loading, empty, success, validation, and error states. Preserve the existing layout, visual design, component structure, and styling. Make only the smallest necessary frontend changes for integration, correctness, accessibility, or missing required behavior; do not perform a redesign or regenerate screens simply because another approach is preferred.
+Phase 5 — End-to-end verification: Test the full user journeys against the running application, not only isolated screens or mocked responses. Verify that data persists, permissions are enforced on the server, each role sees and can perform only permitted actions, equipment and maintenance calculations are correct, alerts are triggered according to the specification, and AI requests obey access/data restrictions. Remove or clearly disable development-only mocks before declaring a workflow complete. Fix issues at the appropriate layer and rerun relevant tests.
+Required deliverables before feature implementation: (a) API contract and shared data types; (b) database/entity and role-permission designs; (c) a screen-to-endpoint mapping; and (d) a short implementation/test plan. Required integration deliverables: frontend connected to real APIs, documented environment/setup instructions, test results for key workflows, and a list of any remaining limitations. The specification remains authoritative if a tool’s generated output conflicts with it.
+Credit/time conservation rule: Treat the Antigravity-generated frontend as the approved baseline. Do not spend coding-LLM credits on recreating UI that already exists. The coding LLM should focus on backend implementation and tests first, then targeted integration edits. Only ask Antigravity to revise the UI when a concrete requirement cannot be met by minimal integration changes, and provide a specific change request rather than regenerating the whole frontend.
+20.1 Suggested Backend Modules
+auth
+users
+roles-permissions
+equipment
+projects
+sites
+allocations
+movements
+operating-hours
+maintenance
+repairs
+requirements
+notifications
+reports
+audit
+ai
+analytics
+20.2 Suggested Data Models
+At minimum, implement models or equivalent database structures for:
+User.
+Role and permissions.
+Equipment.
+Project.
+Site.
+Allocation.
+Movement.
+Operating-hour reading.
+Maintenance work order.
+Repair or breakdown report.
+Equipment requirement.
+Notification.
+Attachment metadata.
+Audit log.
+AI interaction or recommendation record.
+Use unique identifiers, appropriate indexes, timestamps, references, validation rules, and clear ownership relationships.
+Avoid duplicating the same authoritative value across multiple records without a defined consistency strategy.
+21. Security and Non-Functional Requirements
+21.1 Security
+Enforce authorization on every protected backend endpoint.
+Validate all incoming data on the server.
+Hash passwords securely.
+Use secure session or token handling.
+Protect against injection, cross-site scripting, and cross-site request forgery where applicable.
+Rate-limit authentication and sensitive endpoints.
+Keep secrets in environment variables.
+Do not expose API keys to the frontend.
+Restrict uploaded files and report exports.
+Log security-sensitive actions.
+Prevent AI services from bypassing permissions.
+Use synthetic data during development and demonstrations unless the client explicitly authorizes real operational data.
+21.2 Reliability
+Use consistent operating-hour calculations.
+Prevent duplicate atllocation conflicts.
+Preserve historical records.
+Handle failed AI requests gracefully.
+Ensure core workflows continue to function when the AI provider is unavailable.
+Prevent duplicate maintenance alerts from repeated processing of the same reading.
+21.3 Usability
+Responsive layout for desktop, tablet, and mobile.
+Consistent navigation and page layouts.
+Clear empty, loading, error, and success states.
+Searchable tables with sorting and pagination.
+Accessible forms and keyboard navigation.
+Confirmation dialogs for consequential actions.
+Clear status indicators.
+Contextual help for unfamiliar workflows.
+21.4 Performance
+Paginate large tables.
+Index frequently filtered fields.
+Avoid fetching the entire equipment fleet for every page.
+Cache suitable non-sensitive dashboard aggregates where appropriate.
+Use background jobs for scheduled alerts and expensive analytics.
+Apply timeouts and error handling to AI calls.
+22. User Interface and Design Requirements
+Astrak should look like a professional enterprise operations platform rather than a generic AI dashboard.
+22.1 Visual Direction
+Clean, modern, professional interface.
+Strong typography and consistent spacing.
+Clear visual hierarchy.
+Practical information density suitable for equipment tables.
+Distinct status indicators for available, allocated, idle, maintenance, and repair states.
+Consistent cards, tables, forms, filters, dialogs, and charts.
+Responsive sidebar navigation on desktop, with a suitable mobile navigation pattern.
+Accessible contrast and readable text.
+Avoid excessive gradients, decorative animations, and unnecessary visual clutter.
+22.2 Main Screens
+Login.
+Role-specific dashboard.
+Equipment inventory.
+Equipment details and lifecycle timeline.
+Add/edit/view equipment.
+Add/edit/view Projects and sites.
+Equipment requirement planning.
+Allocation request and approval.
+Equipment movement management.
+Operating-hour entry and verification.
+Maintenance dashboard.
+Maintenance work order details.
+Breakdown and repair management.
+Notifications.
+Reports and analytics.
+AI operations assistant.
+User and role management.
+Audit logs.
+User profile and settings.
+The AI assistant should be accessible within relevant operational workflows, not just through a standalone chat page.
+For example, an equipment detail page should offer contextual AI insights about that specific equipment unit, subject to the user's permissions.
+23. Sample Data and Demonstration Requirements
+The application must include synthetic seed data so that all major screens are functional during the demonstration.
+Include:
+Multiple projects.
+Multiple sites.
+Equipment from different categories.
+Equipment in different operational states.
+Equipment at different maintenance intervals.
+Equipment with historical movements.
+Equipment with operating-hour records.
+Open and completed maintenance work orders.
+Breakdown and repair records.
+Pending and approved allocation requests.
+Upcoming equipment requirements.
+Users representing every major human role.
+AI examples based on seeded records.
+Include realistic scenarios such as:
+An excavator approaching its 250-hour maintenance threshold.
+A machine overdue for preventive maintenance.
+A piece of equipment idle at one site while another project has a matching requirement.
+A project manager requesting equipment that is already committed elsewhere.
+A machine being transferred between sites.
+A breakdown report leading to a repair work order.
+A maintenance engineer completing work and recording the verified reading.
+A read-only manager viewing fleet analytics.
+An unauthorized user attempting to access another project's records.
+An AI assistant answering a question using authorized synthetic data.
+All demo records must be clearly identifiable as synthetic and must not be presented as actual Cemindia operational data.
+24. Testing and Acceptance Criteria
+Astrak should not be considered complete merely because its pages render.
+The following behaviors must be tested.
+24.1 Authentication and Permissions
+Users can sign in and sign out.
+Inactive users cannot sign in.
+Users cannot access unauthorized pages or API endpoints.
+Changing a URL or record ID cannot bypass access restrictions.
+Project-scoped users cannot access unrelated project records.
+Role changes take effect correctly.
+Privileged actions are audited.
+24.2 Equipment Management
+Equipment records can be created and updated by authorized users.
+Duplicate equipment IDs are rejected.
+Equipment details show correct allocation and maintenance information.
+Status changes follow valid transitions.
+Decommissioned equipment cannot be allocated for active operational use.
+24.3 Allocation and Movement
+Eligible equipment can be allocated through the required approval process.
+Conflicting overlapping allocations are rejected.
+Equipment under maintenance cannot be deployed for operational use.
+Movement history is chronological and preserved.
+Equipment availability updates correctly after release or transfer.
+24.4 Maintenance
+Operating-hour calculations are correct.
+The 250-hour threshold is applied consistently.
+Upcoming, due, and overdue maintenance states are correctly displayed.
+Completing maintenance resets the relevant maintenance-cycle calculation using the verified reading.
+Repeated processing does not create duplicate alerts.
+Equipment with unresolved safety restrictions cannot be marked ready for service.
+24.5 AI
+AI recommendations use real application records from the permitted data scope.
+The AI cannot access unauthorized project information.
+The assistant identifies insufficient data rather than fabricating answers.
+AI recommendations do not automatically approve consequential operations.
+AI-provider failure does not break core equipment workflows.
+Allocation recommendations exclude ineligible equipment.
+AI outputs are presented as recommendations rather than verified operational facts.
+24.6 Reporting
+Reports respect the current user's permissions.
+Filters return correct records.
+Exported values match the displayed data.
+Reporting periods and units are clear.
+Empty result sets are handled gracefully.
+25. Development Priorities
+Develop Astrak in the following order.
+Phase 1 — Core Foundation
+Project structure.
+Database models.
+Authentication.
+Role-based access control.
+Equipment master.
+Project and site management.
+Phase 2 — Operational Workflows
+Equipment requirements.
+Allocation and approval.
+Movement history.
+Operating-hour records.
+Status transitions.
+Release and redeployment.
+Phase 3 — Maintenance and Alerts
+Maintenance work orders.
+250-hour maintenance calculations.
+Breakdown and repair workflows.
+In-app notifications.
+Maintenance dashboards.
+Phase 4 — Reporting and Analytics
+Search and filtering.
+Role-specific dashboards.
+Utilization metrics.
+Exportable reports.
+Lifecycle timeline.
+Phase 5 — AI Integration
+Backend AI service adapter.
+Natural-language operations assistant.
+Equipment allocation recommendations.
+Idle equipment insights.
+AI-generated summaries.
+Maintenance pattern analysis.
+Data-quality insights.
+Phase 6 — Validation and Delivery
+Automated tests.
+Permission and security tests.
+UI refinement.
+Synthetic demo data.
+Error handling.
+Documentation.
+Deployment configuration.
+Demonstration-ready workflows.
+Core operational modules must remain usable even if advanced AI capabilities are incomplete.
+26. Definition of Done
+Astrak will be considered a successful prototype when:
+Authorized users can authenticate and access role-appropriate dashboards.
+Each role has clearly defined, backend-enforced permissions.
+Equipment records can be created, searched, updated, and reviewed.
+Projects and sites can be managed.
+Equipment requirements can be submitted and processed.
+Equipment can be allocated, deployed, transferred, released, and redeployed.
+Operating-hour readings are validated and recorded.
+The 250-hour preventive maintenance alert cycle works correctly.
+Repair and maintenance records are traceable.
+Dashboards and reports display consistent operational data.
+AI can answer authorized operational questions using actual application records.
+AI can recommend suitable equipment and explain the relevant constraints.
+AI outputs cannot bypass authorization or critical operational approvals.
+Audit logs preserve important actions and changes.
+Synthetic data supports an end-to-end demonstration.
+The application works across common desktop and mobile browsers.
+Core workflows continue to operate when the AI service is unavailable.
+27. Instructions to the AI LLM Building Astrak
+Treat this specification as the functional and technical baseline for the application.
+Tool responsibility split: The coding LLM is the technical lead for API-first planning, database/backend implementation, security, AI integration, automated tests, and final integration. Antigravity is responsible for generating the frontend from this specification and the approved API contract, using contract-aligned mock data. Both tools must use the same role names, permissions, business rules, endpoint definitions, and data schemas.
+Before coding, the coding LLM must create and share the API contract and screen-to-endpoint mapping. Do not start independent feature implementation with incompatible assumptions. Once the contract is approved, frontend and backend work may proceed in parallel.
+Antigravity handoff requirements: provide the complete frontend source, its run/build instructions, environment-variable names (without secrets), a list of screens/components, and a list of API calls or integration assumptions. Keep mock data isolated so it can be replaced cleanly with real API services.
+Coding LLM integration requirements: inspect the actual supplied frontend source before editing it; implement and test backend endpoints against the approved contract; connect the existing screens to those endpoints; replace mocks; preserve the approved design; and report any contract deviations or unfinished workflows. Do not claim a feature is complete solely because a mockup renders successfully.
+Before writing code:
+Treat the Antigravity-generated frontend as the approved UI baseline. Do not spend implementation effort or AI credits rebuilding the frontend. Reuse the supplied design and focus on backend functionality and integration.
+Review the full specification.
+Identify ambiguities and state any implementation assumptions.
+Design the database schema and relationships.
+Design the permission matrix and enforce it on the backend.
+Define the main operational workflows and valid status transitions.
+Design the API endpoints.
+Define the AI service architecture and data-access restrictions.
+Produce the application folder structure.
+Establish the implementation and testing sequence.
+During implementation:
+Build a complete, coherent application rather than disconnected mockup screens.
+When an Antigravity-generated frontend is supplied, integrate it rather than generating a replacement. Preserve its visual design, layout, components, and styling. Make only necessary frontend changes to connect APIs and complete functionality.
+Define and document API contracts before frontend-backend integration. Use mock data in the UI only during the design stage, then replace it with real API calls. Do not leave hardcoded mock data in place while presenting a feature as fully functional.
+Use reusable frontend components and modular backend services.
+Implement real CRUD operations and persistent storage.
+Implement backend validation and authorization before relying on frontend restrictions.
+Use consistent status enums and calculation rules.
+Implement the 250-hour maintenance logic independently of the LLM.
+Use an actual configurable AI integration for AI functionality; do not substitute hardcoded chatbot responses while claiming the AI is operational.
+Keep provider credentials on the backend.
+Clearly distinguish AI-generated recommendations from verified records.
+Include synthetic seed data.
+Add loading, empty, error, and success states.
+Include setup instructions, environment variable examples, database configuration, and test commands.
+Never hardcode credentials or expose secrets in source code.
+Test critical workflows and permissions before declaring completion.
+If a requested advanced feature depends on unavailable data or external services, implement the core functionality first and clearly identify what remains dependent on that data or service.
+Final development objective: Deliver Astrak as a functional, secure, responsive, AI-assisted equipment management platform demonstrating the complete operational cycle:
+Equipment Visibility → Requirement Planning → Allocation → Deployment → Utilization → Movement → Maintenance → Redeployment → Reporting and Decision Support.

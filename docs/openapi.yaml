@@ -1,0 +1,2060 @@
+openapi: 3.1.0
+info:
+  title: Astrak Equipment Operations API
+  version: 1.0.0-draft
+  description: >-
+    Machine-readable frontend contract. All application routes are under /api/v1.
+    Backend authorization and project/site scoping are authoritative; all resource access is filtered by server-derived scope. Role-specific actions are expressed with x-roles. Session
+    authentication uses an HttpOnly cookie; state-changing authenticated requests
+    also require X-CSRF-Token. AI results are advisory and do not approve operations.
+servers:
+  - url: /api/v1
+    description: Versioned Astrak API
+tags:
+  - { name: Authentication }
+  - { name: Users }
+  - { name: Projects and Sites }
+  - { name: Equipment }
+  - { name: Requirements and Allocations }
+  - { name: Movements }
+  - { name: Operating Hours }
+  - { name: Maintenance and Repairs }
+  - { name: Dashboards and Reports }
+  - { name: Notifications and Audit }
+  - { name: Attachments }
+  - { name: AI }
+security:
+  - SessionCookie: []
+paths:
+  /auth/login:
+    post:
+      tags: [Authentication]
+      operationId: login
+      summary: Create a secure server-side session
+      description: Rate limited by account and source IP; enforcement thresholds are environment configuration. Successful login rotates session id. Session idle expiry is 30 minutes with a 12-hour absolute lifetime; MFA is deployment-dependent.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginRequest' }
+            example: { email: manager@example.org, password: 'example-not-a-secret' }
+      responses:
+        '200':
+          description: Session established; server sets astrak_session cookie.
+          headers:
+            Set-Cookie: { schema: { type: string }, description: "Secure; HttpOnly; SameSite=Lax session cookie." }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LoginResponse' }
+              example:
+                data:
+                  user: { id: 5fd8e153-a705-47da-a822-a6545e886aa4, fullName: Mira Rao, email: manager@example.org, role: PROJECT_MANAGER, status: ACTIVE, projectIds: [2a47ee69-7c11-4fda-bdc7-d83c305a1520], siteIds: [], permissions: [projects.read, requirements.read, requirements.create, requirements.submit], lastLoginAt: '2026-10-11T08:30:00Z', createdAt: '2026-09-01T10:00:00Z', updatedAt: '2026-10-11T08:30:00Z' }
+                  csrfToken: 'csrf-example'
+                  expiresAt: '2026-10-11T20:30:00Z'
+                meta: { requestId: req_01JEXAMPLE }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /auth/logout:
+    post:
+      tags: [Authentication]
+      operationId: logout
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      responses:
+        '204': { description: "Session revoked and cookie expired." }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /auth/session:
+    get:
+      tags: [Authentication]
+      operationId: getSession
+      summary: Read current user, scope, permissions, and CSRF token
+      responses:
+        '200':
+          description: Current session.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SessionResponse' }
+              example:
+                data:
+                  user: { id: 5fd8e153-a705-47da-a822-a6545e886aa4, fullName: Mira Rao, email: manager@example.org, role: PROJECT_MANAGER, status: ACTIVE, projectIds: [2a47ee69-7c11-4fda-bdc7-d83c305a1520], siteIds: [], permissions: [projects.read, requirements.read, requirements.create], lastLoginAt: '2026-10-11T08:30:00Z', createdAt: '2026-09-01T10:00:00Z', updatedAt: '2026-10-11T08:30:00Z' }
+                  permissions: [projects.read, requirements.read, requirements.create]
+                  scope: { projectIds: [2a47ee69-7c11-4fda-bdc7-d83c305a1520], siteIds: [] }
+                  csrfToken: 'csrf-example'
+                  expiresAt: '2026-10-11T20:30:00Z'
+                meta: { requestId: req_01JEXAMPLE }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /auth/password/forgot:
+    post:
+      tags: [Authentication]
+      operationId: requestPasswordReset
+      description: Rate limited by account and source IP; thresholds are environment configuration. Always returns accepted to prevent account enumeration.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [email], properties: { email: { type: string, format: email } }, additionalProperties: false }
+      responses:
+        '202':
+          description: Always accepted to prevent account enumeration.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AcceptedResponse' }
+              example: { data: { accepted: true }, meta: { requestId: req_01JEXAMPLE } }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /auth/password/reset:
+    post:
+      tags: [Authentication]
+      operationId: resetPassword
+      description: Rate limited by account and source IP; reset tokens are single-use and expiring.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [token, newPassword], properties: { token: { type: string }, newPassword: { type: string, format: password, minLength: 12, description: 'Must pass the configured breached-password check.' } }, additionalProperties: false }
+      responses:
+        '204': { description: "Password reset; existing sessions revoked." }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '422': { $ref: '#/components/responses/DomainError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /auth/password/change:
+    post:
+      tags: [Authentication]
+      operationId: changePassword
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [currentPassword, newPassword], properties: { currentPassword: { type: string, format: password }, newPassword: { type: string, format: password, minLength: 12, description: 'Must pass the configured breached-password check.' } }, additionalProperties: false }
+      responses:
+        '204': { description: "Password changed; other sessions revoked." }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/DomainError' }
+  /auth/invitations:
+    post:
+      tags: [Authentication, Users]
+      operationId: createInvitation
+      x-permissions: [users.manage]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/CreateUserRequest' } } } }
+      responses:
+        '201': { description: "Invitation sent", content: { application/json: { schema: { $ref: '#/components/schemas/UserResponse' } } } }
+  /me:
+    get:
+      tags: [Users]
+      operationId: getMyProfile
+      responses:
+        '200': { description: "Current profile", content: { application/json: { schema: { $ref: '#/components/schemas/UserResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    patch:
+      tags: [Users]
+      operationId: updateMyProfile
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, properties: { fullName: { type: string, minLength: 1, maxLength: 160 } }, additionalProperties: false }
+      responses:
+        '200': { description: "Updated profile", content: { application/json: { schema: { $ref: '#/components/schemas/UserResponse' } } } }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /users:
+    get:
+      tags: [Users]
+      operationId: listUsers
+      x-permissions: [users.manage]
+      parameters:
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/PageSize' }
+        - { name: q, in: query, schema: { type: string } }
+        - { name: role, in: query, schema: { $ref: '#/components/schemas/HumanRole' } }
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/AccountStatus' } }
+        - { name: projectId, in: query, schema: { $ref: '#/components/schemas/UUID' } }
+        - { name: siteId, in: query, schema: { $ref: '#/components/schemas/UUID' } }
+        - { $ref: '#/components/parameters/Sort' }
+        - { $ref: '#/components/parameters/Order' }
+      responses:
+        '200': { description: "Scoped user page", content: { application/json: { schema: { $ref: '#/components/schemas/PagedUserResponse' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Users]
+      operationId: createUserInvitation
+      x-permissions: [users.manage]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateUserRequest' }
+      responses:
+        '201': { description: "Invitation created", content: { application/json: { schema: { $ref: '#/components/schemas/UserResponse' } } } }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /users/{userId}:
+    parameters:
+      - { $ref: '#/components/parameters/UserId' }
+    get:
+      tags: [Users]
+      operationId: getUser
+      x-permissions: [users.manage]
+      responses:
+        '200': { description: "User profile", content: { application/json: { schema: { $ref: '#/components/schemas/UserResponse' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Users]
+      operationId: updateUser
+      x-permissions: [users.manage]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateUserRequest' }
+      responses:
+        '200': { description: "Updated user", content: { application/json: { schema: { $ref: '#/components/schemas/UserResponse' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /users/{userId}/role:
+    parameters: [{ $ref: '#/components/parameters/UserId' }]
+    post:
+      tags: [Users]
+      operationId: changeUserRole
+      x-permissions: [users.manage]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [role, reason], properties: { role: { $ref: '#/components/schemas/HumanRole' }, reason: { type: string, minLength: 1 } }, additionalProperties: false }
+      responses:
+        '200': { description: "Role updated and audited", content: { application/json: { schema: { $ref: '#/components/schemas/UserResponse' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /users/{userId}/status:
+    parameters: [{ $ref: '#/components/parameters/UserId' }]
+    post:
+      tags: [Users]
+      operationId: changeUserStatus
+      x-permissions: [users.manage]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [status, reason], properties: { status: { $ref: '#/components/schemas/AccountStatus' }, reason: { type: string } }, additionalProperties: false }
+      responses:
+        '200': { description: "Account status updated", content: { application/json: { schema: { $ref: '#/components/schemas/UserResponse' } } } }
+  /roles:
+    get:
+      tags: [Users]
+      operationId: listRoles
+      responses:
+        '200': { description: "Six canonical roles and their permissions", content: { application/json: { schema: { $ref: '#/components/schemas/RoleListResponse' } } } }
+  /permissions:
+    get:
+      tags: [Users]
+      operationId: listPermissionDefinitions
+      x-permissions: [users.manage]
+      responses:
+        '200':
+          description: Canonical permission catalog.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PermissionListResponse' }
+  /imports/validate:
+    post:
+      tags: [Equipment]
+      operationId: validateHistoricalImport
+      description: Administrator-only validation; performs no writes. Supported CSV entity types are EQUIPMENT, PROJECT, SITE, and OPERATING_HOUR_READING. Returns row-level errors/warnings and a source digest for a later explicit commit.
+      x-roles: [ADMINISTRATOR]
+      x-permissions: [settings.manage]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema: { $ref: '#/components/schemas/ImportValidationUpload' }
+            encoding:
+              file:
+                contentType: text/csv
+      responses:
+        '200': { description: 'Validation report; no records created', content: { application/json: { schema: { $ref: '#/components/schemas/ImportValidationResponse' } } } }
+        '413': { $ref: '#/components/responses/FileTooLarge' }
+        '415': { $ref: '#/components/responses/UnsupportedMedia' }
+  /imports/{validationId}/commit:
+    parameters: [{ name: validationId, in: path, required: true, schema: { $ref: '#/components/schemas/UUID' } }]
+    post:
+      tags: [Equipment]
+      operationId: commitHistoricalImport
+      description: Commits only a previously validated, unexpired import; idempotent by idempotencyKey. Source batch, row number, source digest, and importer are retained. Imported hour readings remain SUBMITTED and are never auto-verified.
+      x-roles: [ADMINISTRATOR]
+      x-permissions: [settings.manage]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ImportCommitRequest' }, example: { sourceDigest: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef', idempotencyKey: 'import-batch-001' } } } }
+      responses:
+        '202': { description: 'Import job queued', content: { application/json: { schema: { $ref: '#/components/schemas/ImportJobResponse' } } } }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /imports/jobs/{jobId}:
+    parameters: [{ name: jobId, in: path, required: true, schema: { $ref: '#/components/schemas/UUID' } }]
+    get:
+      tags: [Equipment]
+      operationId: getHistoricalImportJob
+      x-roles: [ADMINISTRATOR]
+      x-permissions: [settings.manage]
+      responses:
+        '200': { description: Import job status and row counts, content: { application/json: { schema: { $ref: '#/components/schemas/ImportJobResponse' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /equipment-categories:
+    get:
+      tags: [Equipment]
+      operationId: listEquipmentCategories
+      x-permissions: [equipment.read]
+      parameters: [{ name: active, in: query, schema: { type: boolean } }, { $ref: '#/components/parameters/Page' }, { $ref: '#/components/parameters/PageSize' }, { $ref: '#/components/parameters/Sort' }, { $ref: '#/components/parameters/Order' }]
+      responses:
+        '200': { description: "Equipment category page", content: { application/json: { schema: { $ref: '#/components/schemas/PagedCategoryResponse' } } } }
+    post:
+      tags: [Equipment]
+      operationId: createEquipmentCategory
+      x-permissions: [settings.manage]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/CategoryInput' } } } }
+      responses:
+        '201': { description: "Created category", content: { application/json: { schema: { $ref: '#/components/schemas/CategoryResponse' } } } }
+  /equipment-categories/{categoryId}:
+    parameters: [{ name: categoryId, in: path, required: true, schema: { $ref: '#/components/schemas/UUID' } }]
+    patch:
+      tags: [Equipment]
+      operationId: updateEquipmentCategory
+      x-permissions: [settings.manage]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string }
+                description: { type: [string, 'null'] }
+                active: { type: boolean }
+              additionalProperties: false
+      responses:
+        '200': { description: "Updated category", content: { application/json: { schema: { $ref: '#/components/schemas/CategoryResponse' } } } }
+  /projects:
+    get:
+      tags: [Projects and Sites]
+      operationId: listProjects
+      x-permissions: [projects.read]
+      parameters:
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/PageSize' }
+        - { name: q, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/ProjectStatus' } }
+        - { $ref: '#/components/parameters/Sort' }
+        - { $ref: '#/components/parameters/Order' }
+      responses:
+        '200': { description: "Project page", content: { application/json: { schema: { $ref: '#/components/schemas/PagedProjectResponse' } } } }
+    post:
+      tags: [Projects and Sites]
+      operationId: createProject
+      x-permissions: [projects.manage]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ProjectInput' } } }
+      responses:
+        '201': { description: "Project created", content: { application/json: { schema: { $ref: '#/components/schemas/ProjectResponse' } } } }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /projects/{projectId}:
+    parameters: [{ $ref: '#/components/parameters/ProjectId' }]
+    get:
+      tags: [Projects and Sites]
+      operationId: getProject
+      x-permissions: [projects.read]
+      responses:
+        '200': { description: "Project", content: { application/json: { schema: { $ref: '#/components/schemas/ProjectResponse' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Projects and Sites]
+      operationId: updateProject
+      x-permissions: [projects.manage]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ProjectPatch' } } }
+      responses:
+        '200': { description: "Project updated", content: { application/json: { schema: { $ref: '#/components/schemas/ProjectResponse' } } } }
+  /projects/{projectId}/sites:
+    parameters: [{ $ref: '#/components/parameters/ProjectId' }]
+    get:
+      tags: [Projects and Sites]
+      operationId: listProjectSites
+      x-permissions: [sites.read]
+      parameters: [{ $ref: '#/components/parameters/Page' }, { $ref: '#/components/parameters/PageSize' }, { name: status, in: query, schema: { $ref: '#/components/schemas/SiteStatus' } }, { $ref: '#/components/parameters/Sort' }, { $ref: '#/components/parameters/Order' }]
+      responses:
+        '200': { description: "Scoped project sites", content: { application/json: { schema: { $ref: '#/components/schemas/PagedSiteResponse' } } } }
+    post:
+      tags: [Projects and Sites]
+      operationId: createProjectSite
+      x-permissions: [sites.manage]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/SiteCreate' } } }
+      responses:
+        '201': { description: "Site created", content: { application/json: { schema: { $ref: '#/components/schemas/SiteResponse' } } } }
+  /sites:
+    get:
+      tags: [Projects and Sites]
+      operationId: listSites
+      x-permissions: [sites.read]
+      parameters:
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/PageSize' }
+        - { name: projectId, in: query, schema: { $ref: '#/components/schemas/UUID' } }
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/SiteStatus' } }
+        - { $ref: '#/components/parameters/Sort' }
+        - { $ref: '#/components/parameters/Order' }
+      responses:
+        '200': { description: "Site page", content: { application/json: { schema: { $ref: '#/components/schemas/PagedSiteResponse' } } } }
+  /sites/{siteId}:
+    parameters: [{ $ref: '#/components/parameters/SiteId' }]
+    get:
+      tags: [Projects and Sites]
+      operationId: getSite
+      x-permissions: [sites.read]
+      responses:
+        '200': { description: "Site", content: { application/json: { schema: { $ref: '#/components/schemas/SiteResponse' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Projects and Sites]
+      operationId: updateSite
+      x-permissions: [sites.manage]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/SitePatch' } } }
+      responses:
+        '200': { description: "Site updated", content: { application/json: { schema: { $ref: '#/components/schemas/SiteResponse' } } } }
+  /equipment:
+    get:
+      tags: [Equipment]
+      operationId: listEquipment
+      x-permissions: [equipment.read]
+      parameters:
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/PageSize' }
+        - { name: q, in: query, schema: { type: string } }
+        - { name: categoryId, in: query, schema: { $ref: '#/components/schemas/UUID' } }
+        - { name: type, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/EquipmentStatus' } }
+        - { name: ownershipType, in: query, schema: { $ref: '#/components/schemas/OwnershipType' } }
+        - { name: projectId, in: query, schema: { $ref: '#/components/schemas/UUID' } }
+        - { name: siteId, in: query, schema: { $ref: '#/components/schemas/UUID' } }
+        - { name: maintenanceLevel, in: query, schema: { $ref: '#/components/schemas/MaintenanceAlertLevel' } }
+        - { name: availableFrom, in: query, schema: { $ref: '#/components/schemas/Date' } }
+        - { name: availableThrough, in: query, schema: { $ref: '#/components/schemas/Date' } }
+        - { $ref: '#/components/parameters/Sort' }
+        - { $ref: '#/components/parameters/Order' }
+      responses:
+        '200': { description: "Equipment page", content: { application/json: { schema: { $ref: '#/components/schemas/PagedEquipmentResponse' } } } }
+    post:
+      tags: [Equipment]
+      operationId: createEquipment
+      x-permissions: [equipment.create]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/EquipmentCreate' } } }
+      responses:
+        '201': { description: "Equipment created", content: { application/json: { schema: { $ref: '#/components/schemas/EquipmentResponse' } } } }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /equipment/{equipmentId}:
+    parameters: [{ $ref: '#/components/parameters/EquipmentId' }]
+    get:
+      tags: [Equipment]
+      operationId: getEquipment
+      x-permissions: [equipment.read]
+      responses:
+        '200': { description: "Equipment current record and summary; child histories are separate scoped endpoints.", content: { application/json: { schema: { $ref: '#/components/schemas/EquipmentResponse' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Equipment]
+      operationId: updateEquipment
+      x-permissions: [equipment.update]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/EquipmentPatch' } } }
+      responses:
+        '200': { description: "Equipment updated", content: { application/json: { schema: { $ref: '#/components/schemas/EquipmentResponse' } } } }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /equipment/{equipmentId}/ai-insights:
+    parameters: [{ $ref: '#/components/parameters/EquipmentId' }]
+    get:
+      tags: [AI, Equipment]
+      operationId: getEquipmentAIInsights
+      x-permissions: [ai.use, equipment.read]
+      responses:
+        '200': { description: "Contextual, permission-scoped recommendation", content: { application/json: { schema: { $ref: '#/components/schemas/AIAnswerResponse' } } } }
+        '503': { $ref: '#/components/responses/AIUnavailable' }
+  /equipment/{equipmentId}/timeline:
+    parameters: [{ $ref: '#/components/parameters/EquipmentId' }, { $ref: '#/components/parameters/Page' }, { $ref: '#/components/parameters/PageSize' }]
+    get:
+      tags: [Equipment]
+      operationId: getEquipmentTimeline
+      x-permissions: [equipment.read]
+      parameters:
+        - { $ref: '#/components/parameters/Sort' }
+        - { $ref: '#/components/parameters/Order' }
+      responses:
+        '200': { description: "Chronological lifecycle events", content: { application/json: { schema: { $ref: '#/components/schemas/PagedLifecycleResponse' } } } }
+  /equipment/{equipmentId}/availability:
+    parameters: [{ $ref: '#/components/parameters/EquipmentId' }]
+    get:
+      tags: [Equipment]
+      operationId: getEquipmentAvailability
+      x-permissions: [equipment.read]
+      parameters: [{ name: from, in: query, required: true, schema: { $ref: '#/components/schemas/Date' } }, { name: through, in: query, required: true, schema: { $ref: '#/components/schemas/Date' } }]
+      responses:
+        '200': { description: "Deterministic availability and commitments", content: { application/json: { schema: { $ref: '#/components/schemas/EquipmentAvailabilityResponse' } } } }
+  /equipment/{equipmentId}/status-transitions:
+    parameters: [{ $ref: '#/components/parameters/EquipmentId' }]
+    post:
+      tags: [Equipment]
+      operationId: transitionEquipmentStatus
+      x-permissions: [equipment.update]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [toStatus, reason, expectedVersion], properties: { toStatus: { $ref: '#/components/schemas/EquipmentStatus' }, reason: { type: string }, expectedVersion: { type: integer, minimum: 1 } }, additionalProperties: false } } } }
+      responses:
+        '200': { description: "Validated status transition", content: { application/json: { schema: { $ref: '#/components/schemas/EquipmentResponse' } } } }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /equipment/{equipmentId}/decommission:
+    parameters: [{ $ref: '#/components/parameters/EquipmentId' }]
+    post:
+      tags: [Equipment]
+      operationId: decommissionEquipment
+      x-permissions: [equipment.decommission]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [effectiveAt, reason, confirmationCode], properties: { effectiveAt: { $ref: '#/components/schemas/Timestamp' }, reason: { type: string }, confirmationCode: { type: string } }, additionalProperties: false } } } }
+      responses:
+        '200': { description: "Equipment decommissioned and audited", content: { application/json: { schema: { $ref: '#/components/schemas/EquipmentResponse' } } } }
+  /equipment/{equipmentId}/maintenance:
+    parameters: [{ $ref: '#/components/parameters/EquipmentId' }, { $ref: '#/components/parameters/Page' }, { $ref: '#/components/parameters/PageSize' }]
+    get:
+      tags: [Maintenance and Repairs]
+      operationId: getEquipmentMaintenanceHistory
+      x-permissions: [maintenance.read]
+      parameters:
+        - { $ref: '#/components/parameters/Sort' }
+        - { $ref: '#/components/parameters/Order' }
+      responses:
+        '200': { description: "Work orders and maintenance cycle summary", content: { application/json: { schema: { $ref: '#/components/schemas/EquipmentMaintenanceResponse' } } } }
+  /requirements:
+    get:
+      tags: [Requirements and Allocations]
+      operationId: listRequirements
+      x-permissions: [requirements.read]
+      parameters:
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/PageSize' }
+        - { name: projectId, in: query, schema: { $ref: '#/components/schemas/UUID' } }
+        - { name: siteId, in: query, schema: { $ref: '#/components/schemas/UUID' } }
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/RequirementStatus' } }
+        - { name: priority, in: query, schema: { $ref: '#/components/schemas/Priority' } }
+        - { $ref: '#/components/parameters/Sort' }
+        - { $ref: '#/components/parameters/Order' }
+      responses:
+        '200': { description: "Requirement page", content: { application/json: { schema: { $ref: '#/components/schemas/PagedRequirementResponse' } } } }
+    post:
+      tags: [Requirements and Allocations]
+      operationId: createRequirement
+      x-permissions: [requirements.create]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/RequirementCreate' } } }
+      responses:
+        '201': { description: "Draft requirement", content: { application/json: { schema: { $ref: '#/components/schemas/RequirementResponse' } } } }
+        '422': { $ref: '#/components/responses/DomainError' }
+  /requirements/{requirementId}:
+    parameters: [{ $ref: '#/components/parameters/RequirementId' }]
+    get:
+      tags: [Requirements and Allocations]
+      operationId: getRequirement
+      x-permissions: [requirements.read]
+      responses:
+        '200': { description: "Requirement detail including availability snapshot and related allocations", content: { application/json: { schema: { $ref: '#/components/schemas/RequirementDetailResponse' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Requirements and Allocations]
+      operationId: updateRequirement
+      x-permissions: [requirements.create]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/RequirementPatch' } } }
+      responses:
+        '200': { description: "Requirement updated", content: { application/json: { schema: { $ref: '#/components/schemas/RequirementResponse' } } } }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /requirements/{requirementId}/submit:
+    parameters: [{ $ref: '#/components/parameters/RequirementId' }]
+    post:
+      tags: [Requirements and Allocations]
+      operationId: submitRequirement
+      x-permissions: [requirements.submit]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/VersionRequest' } } }
+      responses:
+        '200': { description: "Submitted requirement", content: { application/json: { schema: { $ref: '#/components/schemas/RequirementResponse' } } } }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /requirements/{requirementId}/review:
+    parameters: [{ $ref: '#/components/parameters/RequirementId' }]
+    post:
+      tags: [Requirements and Allocations]
+      operationId: reviewRequirement
+      x-permissions: [requirements.review]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [decision, reason], properties: { decision: { type: string, enum: [APPROVE, PARTIALLY_FULFILL, REJECT, ESCALATE] }, reason: { type: string }, allocationIds: { type: array, items: { $ref: '#/components/schemas/UUID' } } }, additionalProperties: false } } } }
+      responses:
+        '200': { description: "Requirement decision", content: { application/json: { schema: { $ref: '#/components/schemas/RequirementResponse' } } } }
+  /requirements/{requirementId}/availability:
+    parameters: [{ $ref: '#/components/parameters/RequirementId' }]
+    get:
+      tags: [Requirements and Allocations]
+      operationId: getRequirementAvailability
+      x-permissions: [requirements.read]
+      responses:
+        '200': { description: "Deterministic confirmed and expected availability", content: { application/json: { schema: { $ref: '#/components/schemas/AvailabilityResponse' } } } }
+  /requirements/{requirementId}/allocation-recommendations:
+    parameters: [{ $ref: '#/components/parameters/RequirementId' }]
+    post:
+      tags: [AI, Requirements and Allocations]
+      operationId: recommendEquipmentForRequirement
+      x-permissions: [ai.use, requirements.read]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody:
+        content: { application/json: { schema: { type: object, properties: { candidateLimit: { type: integer, minimum: 1, maximum: 20 }, preferences: { type: object, additionalProperties: true } }, additionalProperties: false } } }
+      responses:
+        '200': { description: "AI ranks only backend-eligible candidates; recommendation is not approval.", content: { application/json: { schema: { $ref: '#/components/schemas/AIAnswerResponse' } } } }
+        '503': { $ref: '#/components/responses/AIUnavailable' }
+  /allocations:
+    get:
+      tags: [Requirements and Allocations]
+      operationId: listAllocations
+      x-permissions: [allocations.read]
+      parameters:
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/PageSize' }
+        - { name: equipmentId, in: query, schema: { $ref: '#/components/schemas/UUID' } }
+        - { name: projectId, in: query, schema: { $ref: '#/components/schemas/UUID' } }
+        - { name: siteId, in: query, schema: { $ref: '#/components/schemas/UUID' } }
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/AllocationStatus' } }
+        - { $ref: '#/components/parameters/Sort' }
+        - { $ref: '#/components/parameters/Order' }
+      responses:
+        '200': { description: "Allocation page", content: { application/json: { schema: { $ref: '#/components/schemas/PagedAllocationResponse' } } } }
+    post:
+      tags: [Requirements and Allocations]
+      operationId: createAllocationRequest
+      description: Project Managers create DRAFT requests in assigned scope. Drafts do not reserve equipment; dates are inclusive service dates.
+      x-roles: [PROJECT_MANAGER]
+      x-permissions: [allocations.request]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/AllocationCreate' } } }
+      responses:
+        '201': { description: "Allocation request created", content: { application/json: { schema: { $ref: '#/components/schemas/AllocationResponse' } } } }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /allocations/{allocationId}:
+    parameters: [{ $ref: '#/components/parameters/AllocationId' }]
+    get:
+      tags: [Requirements and Allocations]
+      operationId: getAllocation
+      x-permissions: [allocations.read]
+      responses:
+        '200': { description: "Allocation", content: { application/json: { schema: { $ref: '#/components/schemas/AllocationResponse' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /allocations/{allocationId}/draft:
+    parameters: [{ $ref: '#/components/parameters/AllocationId' }]
+    patch:
+      tags: [Requirements and Allocations]
+      operationId: updateAllocationDraft
+      x-roles: [PROJECT_MANAGER]
+      x-permissions: [allocations.request]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/AllocationDraftPatch' } } } }
+      responses:
+        '200': { description: Draft allocation updated, content: { application/json: { schema: { $ref: '#/components/schemas/AllocationResponse' } } } }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /allocations/{allocationId}/submit:
+    parameters: [{ $ref: '#/components/parameters/AllocationId' }]
+    post:
+      tags: [Requirements and Allocations]
+      operationId: submitAllocationDraft
+      x-roles: [PROJECT_MANAGER]
+      x-permissions: [allocations.request]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/VersionRequest' } } } }
+      responses:
+        '200': { description: 'Submitted allocation; no reservation is created', content: { application/json: { schema: { $ref: '#/components/schemas/AllocationResponse' } } } }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/DomainError' }
+  /allocations/{allocationId}/review:
+    parameters: [{ $ref: '#/components/parameters/AllocationId' }]
+    post:
+      tags: [Requirements and Allocations]
+      operationId: reviewAllocation
+      description: Project Directors approve or reject. Requesters cannot approve their own request. Approval atomically rechecks availability, reserves equipment over inclusive service dates, updates projections, writes audit, and queues notification.
+      x-roles: [PROJECT_DIRECTOR]
+      x-permissions: [allocations.approve]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/AllocationReview' }, example: { decision: APPROVE, reason: Requirement validated, expectedVersion: 2 } } }
+      responses:
+        '200': { description: "Reviewed allocation", content: { application/json: { schema: { $ref: '#/components/schemas/AllocationResponse' } } } }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/DomainError' }
+  /allocations/{allocationId}/deploy:
+    parameters: [{ $ref: '#/components/parameters/AllocationId' }]
+    post:
+      tags: [Requirements and Allocations]
+      operationId: deployAllocation
+      x-permissions: [allocations.deploy]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [siteId], properties: { siteId: { $ref: '#/components/schemas/UUID' }, arrivedAt: { $ref: '#/components/schemas/Timestamp' }, remarks: { type: [string, 'null'] } }, additionalProperties: false } } }
+      responses:
+        '200': { description: "Allocation deployed", content: { application/json: { schema: { $ref: '#/components/schemas/AllocationResponse' } } } }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /allocations/{allocationId}/request-release:
+    parameters: [{ $ref: '#/components/parameters/AllocationId' }]
+    post:
+      tags: [Requirements and Allocations]
+      operationId: requestAllocationRelease
+      x-permissions: [allocations.release]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [reason], properties: { requestedReleaseDate: { $ref: '#/components/schemas/Date' }, reason: { type: string } }, additionalProperties: false } } }
+      responses:
+        '200': { description: "Release requested", content: { application/json: { schema: { $ref: '#/components/schemas/AllocationResponse' } } } }
+  /allocations/{allocationId}/release:
+    parameters: [{ $ref: '#/components/parameters/AllocationId' }]
+    post:
+      tags: [Requirements and Allocations]
+      operationId: releaseAllocation
+      x-permissions: [allocations.release]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [releasedAt, location, reason, expectedVersion], properties: { releasedAt: { $ref: '#/components/schemas/Timestamp' }, location: { $ref: '#/components/schemas/LocationRef' }, reason: { type: string }, expectedVersion: { type: integer, minimum: 1 } }, additionalProperties: false } } }
+      responses:
+        '200': { description: "Released allocation", content: { application/json: { schema: { $ref: '#/components/schemas/AllocationResponse' } } } }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /allocations/{allocationId}/schedule:
+    parameters: [{ $ref: '#/components/parameters/AllocationId' }]
+    post:
+      tags: [Requirements and Allocations]
+      operationId: scheduleAllocation
+      x-permissions: [allocations.dispatch]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [allocationDate, plannedDeploymentDate], properties: { allocationDate: { $ref: '#/components/schemas/Date' }, plannedDeploymentDate: { allOf: [{ $ref: '#/components/schemas/Date' }], description: 'Inclusive first service date.' }, expectedReleaseDate: { oneOf: [{ $ref: '#/components/schemas/Date' }, { type: 'null' }], description: 'Inclusive final service date; null means open-ended.' } }, additionalProperties: false } } } }
+      responses:
+        '200': { description: "Scheduled allocation", content: { application/json: { schema: { $ref: '#/components/schemas/AllocationResponse' } } } }
+  /allocations/{allocationId}/dispatch:
+    parameters: [{ $ref: '#/components/parameters/AllocationId' }]
+    post:
+      tags: [Requirements and Allocations]
+      operationId: dispatchAllocation
+      x-permissions: [allocations.dispatch]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody: { content: { application/json: { schema: { type: object, properties: { dispatchedAt: { $ref: '#/components/schemas/Timestamp' }, movementId: { $ref: '#/components/schemas/UUID' } }, additionalProperties: false } } } }
+      responses:
+        '200': { description: "Allocation dispatched", content: { application/json: { schema: { $ref: '#/components/schemas/AllocationResponse' } } } }
+  /allocations/{allocationId}/cancel:
+    parameters: [{ $ref: '#/components/parameters/AllocationId' }]
+    post:
+      tags: [Requirements and Allocations]
+      operationId: cancelAllocation
+      x-permissions: [allocations.request]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [reason], properties: { reason: { type: string } }, additionalProperties: false } } } }
+      responses:
+        '200': { description: "Allocation cancelled", content: { application/json: { schema: { $ref: '#/components/schemas/AllocationResponse' } } } }
+  /movements:
+    get:
+      tags: [Movements]
+      operationId: listMovements
+      x-permissions: [movements.read]
+      parameters:
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/PageSize' }
+        - { name: equipmentId, in: query, schema: { $ref: '#/components/schemas/UUID' } }
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/MovementStatus' } }
+        - { name: from, in: query, schema: { $ref: '#/components/schemas/Date' } }
+        - { name: to, in: query, schema: { $ref: '#/components/schemas/Date' } }
+        - { $ref: '#/components/parameters/Sort' }
+        - { $ref: '#/components/parameters/Order' }
+      responses:
+        '200': { description: "Movement page", content: { application/json: { schema: { $ref: '#/components/schemas/PagedMovementResponse' } } } }
+    post:
+      tags: [Movements]
+      operationId: createMovement
+      x-permissions: [movements.request]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/MovementCreate' } } }
+      responses:
+        '201': { description: "Movement requested", content: { application/json: { schema: { $ref: '#/components/schemas/MovementResponse' } } } }
+  /movements/{movementId}:
+    parameters: [{ $ref: '#/components/parameters/MovementId' }]
+    get:
+      tags: [Movements]
+      operationId: getMovement
+      x-permissions: [movements.read]
+      responses:
+        '200': { description: "Movement details", content: { application/json: { schema: { $ref: '#/components/schemas/MovementResponse' } } } }
+  /movements/{movementId}/approve:
+    parameters: [{ $ref: '#/components/parameters/MovementId' }]
+    post:
+      tags: [Movements]
+      operationId: approveMovement
+      x-permissions: [movements.approve]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { approvedAt: { $ref: '#/components/schemas/Timestamp' }, reason: { type: [string, 'null'] } }, additionalProperties: false } } } }
+      responses:
+        '200': { description: "Movement approved", content: { application/json: { schema: { $ref: '#/components/schemas/MovementResponse' } } } }
+  /movements/{movementId}/dispatch:
+    parameters: [{ $ref: '#/components/parameters/MovementId' }]
+    post:
+      tags: [Movements]
+      operationId: dispatchMovement
+      x-permissions: [movements.dispatch]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { dispatchedAt: { $ref: '#/components/schemas/Timestamp' }, notes: { type: [string, 'null'] } }, additionalProperties: false } } } }
+      responses:
+        '200': { description: "In transit; equipment status updated transactionally", content: { application/json: { schema: { $ref: '#/components/schemas/MovementResponse' } } } }
+  /movements/{movementId}/receive:
+    parameters: [{ $ref: '#/components/parameters/MovementId' }]
+    post:
+      tags: [Movements]
+      operationId: receiveMovement
+      x-permissions: [movements.receive]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { receivedAt: { $ref: '#/components/schemas/Timestamp' }, condition: { type: [string, 'null'] }, remarks: { type: [string, 'null'] } }, additionalProperties: false } } } }
+      responses:
+        '200': { description: "Received; current location projection updated", content: { application/json: { schema: { $ref: '#/components/schemas/MovementResponse' } } } }
+  /movements/{movementId}/cancel:
+    parameters: [{ $ref: '#/components/parameters/MovementId' }]
+    post:
+      tags: [Movements]
+      operationId: cancelMovement
+      x-permissions: [movements.request]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [reason], properties: { reason: { type: string } }, additionalProperties: false } } } }
+      responses:
+        '200': { description: "Cancelled movement", content: { application/json: { schema: { $ref: '#/components/schemas/MovementResponse' } } } }
+  /equipment/{equipmentId}/hour-readings:
+    parameters: [{ $ref: '#/components/parameters/EquipmentId' }]
+    get:
+      tags: [Operating Hours]
+      operationId: listHourReadings
+      x-permissions: [readings.read]
+      parameters: [{ $ref: '#/components/parameters/Page' }, { $ref: '#/components/parameters/PageSize' }, { $ref: '#/components/parameters/Sort' }, { $ref: '#/components/parameters/Order' }]
+      responses:
+        '200': { description: "Hour-reading history", content: { application/json: { schema: { $ref: '#/components/schemas/PagedHourReadingResponse' } } } }
+    post:
+      tags: [Operating Hours]
+      operationId: submitHourReading
+      x-permissions: [readings.submit]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/HourReadingCreate' }
+            example: { readAt: '2026-10-11T07:00:00Z', submittedHours: 1250.5, projectId: 2a47ee69-7c11-4fda-bdc7-d83c305a1520, siteId: 07cd7051-801a-4733-947e-72bf846ae4fb, source: MANUAL, remarks: Morning meter reading, idempotencyKey: reading-001 }
+      responses:
+        '201': { description: "Pending verification; not used in maintenance calculation.", content: { application/json: { schema: { $ref: '#/components/schemas/HourReadingResponse' } } } }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/DomainError' }
+  /hour-readings/{readingId}/verify:
+    parameters: [{ $ref: '#/components/parameters/ReadingId' }]
+    post:
+      tags: [Operating Hours]
+      operationId: verifyHourReading
+      description: Only a Maintenance Engineer in assigned scope may verify. The verifier must not be the reading submitter. Imported readings remain SUBMITTED until verified.
+      x-roles: [MAINTENANCE_ENGINEER]
+      x-self-verification: false
+      x-permissions: [readings.verify]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [decision], properties: { decision: { type: string, enum: [VERIFY, REJECT] }, reason: { type: [string, 'null'] } }, additionalProperties: false } } }
+      responses:
+        '200': { description: "Reading verification decision; verified values trigger recalculation.", content: { application/json: { schema: { $ref: '#/components/schemas/HourReadingResponse' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /hour-readings/{readingId}/corrections:
+    parameters: [{ $ref: '#/components/parameters/ReadingId' }]
+    post:
+      tags: [Operating Hours]
+      operationId: correctHourReading
+      x-permissions: [readings.correct]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [correctedHours, reason], properties: { correctedHours: { type: number, minimum: 0 }, reason: { type: string }, readAt: { $ref: '#/components/schemas/Timestamp' } }, additionalProperties: false } } } }
+      responses:
+        '201': { description: "New correction record linked to original", content: { application/json: { schema: { $ref: '#/components/schemas/HourReadingResponse' } } } }
+  /equipment/{equipmentId}/meter-events:
+    parameters: [{ $ref: '#/components/parameters/EquipmentId' }]
+    post:
+      tags: [Operating Hours]
+      operationId: recordMeterEvent
+      x-permissions: [readings.correct]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [kind, occurredAt, oldMeterValue, newMeterValue, reason], properties: { kind: { type: string, enum: [RESET, REPLACEMENT] }, occurredAt: { $ref: '#/components/schemas/Timestamp' }, oldMeterValue: { type: number, minimum: 0 }, newMeterValue: { type: number, minimum: 0 }, reason: { type: string }, evidenceAttachmentIds: { type: array, items: { $ref: '#/components/schemas/UUID' } } }, additionalProperties: false } } } }
+      responses:
+        '201': { description: "Meter event recorded", content: { application/json: { schema: { $ref: '#/components/schemas/MeterEventResponse' } } } }
+  /maintenance/overview:
+    get:
+      tags: [Maintenance and Repairs]
+      operationId: getMaintenanceDashboard
+      x-permissions: [maintenance.read]
+      parameters:
+        - { name: projectId, in: query, schema: { $ref: '#/components/schemas/UUID' } }
+        - { name: siteId, in: query, schema: { $ref: '#/components/schemas/UUID' } }
+        - { name: level, in: query, schema: { $ref: '#/components/schemas/MaintenanceAlertLevel' } }
+        - { name: dueFrom, in: query, schema: { $ref: '#/components/schemas/Date' } }
+        - { name: dueThrough, in: query, schema: { $ref: '#/components/schemas/Date' } }
+      responses:
+        '200': { description: "Dashboard counts and gauge rows; backend-derived from verified readings.", content: { application/json: { schema: { $ref: '#/components/schemas/MaintenanceOverviewResponse' } } } }
+  /work-orders:
+    get:
+      tags: [Maintenance and Repairs]
+      operationId: listWorkOrders
+      description: "Lists work orders in the caller's enforced project/site scope. `from` and `to` are inclusive bounds on `createdAt`. Supply RFC 3339 timestamps with an explicit offset. For inclusive business-date ranges, interpret boundaries in Asia/Kolkata (UTC+05:30), e.g. 2026-03-01T00:00:00+05:30 through 2026-03-31T23:59:59.999+05:30."
+      x-permissions: [maintenance.read]
+      parameters:
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/PageSize' }
+        - { name: equipmentId, in: query, schema: { $ref: '#/components/schemas/UUID' } }
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/WorkOrderStatus' } }
+        - { name: type, in: query, schema: { $ref: '#/components/schemas/MaintenanceType' } }
+        - { name: projectId, in: query, description: Filter by project within the authenticated user's backend-enforced scope., schema: { $ref: '#/components/schemas/UUID' } }
+        - { name: siteId, in: query, description: Filter by site within the authenticated user's backend-enforced scope., schema: { $ref: '#/components/schemas/UUID' } }
+        - { name: from, in: query, description: Inclusive createdAt lower bound. Use an RFC 3339 timestamp with an explicit offset; business-date boundaries use Asia/Kolkata (UTC+05:30)., schema: { type: string, format: date-time } }
+        - { name: to, in: query, description: Inclusive createdAt upper bound. Use an RFC 3339 timestamp with an explicit offset; business-date boundaries use Asia/Kolkata (UTC+05:30)., schema: { type: string, format: date-time } }
+        - { $ref: '#/components/parameters/Sort' }
+        - { $ref: '#/components/parameters/Order' }
+      responses:
+        '200': { description: "Work-order page", content: { application/json: { schema: { $ref: '#/components/schemas/PagedWorkOrderResponse' } } } }
+    post:
+      tags: [Maintenance and Repairs]
+      operationId: createWorkOrder
+      x-permissions: [maintenance.create]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/WorkOrderCreate' } } } }
+      responses:
+        '201': { description: "Work order created", content: { application/json: { schema: { $ref: '#/components/schemas/WorkOrderResponse' } } } }
+  /work-orders/{workOrderId}:
+    parameters: [{ $ref: '#/components/parameters/WorkOrderId' }]
+    get:
+      tags: [Maintenance and Repairs]
+      operationId: getWorkOrder
+      x-permissions: [maintenance.read]
+      responses:
+        '200': { description: "Work order detail including tasks, related hour readings, and attachments", content: { application/json: { schema: { $ref: '#/components/schemas/WorkOrderDetailResponse' } } } }
+    patch:
+      tags: [Maintenance and Repairs]
+      operationId: updateWorkOrder
+      x-permissions: [maintenance.update]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/WorkOrderPatch' } } } }
+      responses:
+        '200': { description: "Updated work order", content: { application/json: { schema: { $ref: '#/components/schemas/WorkOrderResponse' } } } }
+  /work-orders/{workOrderId}/tasks:
+    parameters: [{ $ref: '#/components/parameters/WorkOrderId' }]
+    post:
+      tags: [Maintenance and Repairs]
+      operationId: addWorkOrderTask
+      x-permissions: [maintenance.update]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/WorkOrderTaskCreate' } } } }
+      responses:
+        '201': { description: Task added, content: { application/json: { schema: { $ref: '#/components/schemas/WorkOrderTaskResponse' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /work-orders/{workOrderId}/tasks/{taskId}:
+    parameters:
+      - { $ref: '#/components/parameters/WorkOrderId' }
+      - { name: taskId, in: path, required: true, schema: { $ref: '#/components/schemas/UUID' } }
+    patch:
+      tags: [Maintenance and Repairs]
+      operationId: updateWorkOrderTask
+      x-permissions: [maintenance.update]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/WorkOrderTaskPatch' } } } }
+      responses:
+        '200': { description: Task updated, content: { application/json: { schema: { $ref: '#/components/schemas/WorkOrderTaskResponse' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /work-orders/{workOrderId}/complete:
+    parameters: [{ $ref: '#/components/parameters/WorkOrderId' }]
+    post:
+      tags: [Maintenance and Repairs]
+      operationId: completeWorkOrder
+      x-permissions: [maintenance.complete]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/WorkOrderCompletion' } } } }
+      responses:
+        '200': { description: "Completion submitted for verification", content: { application/json: { schema: { $ref: '#/components/schemas/WorkOrderResponse' } } } }
+        '422': { $ref: '#/components/responses/DomainError' }
+  /work-orders/{workOrderId}/verify:
+    parameters: [{ $ref: '#/components/parameters/WorkOrderId' }]
+    post:
+      tags: [Maintenance and Repairs]
+      operationId: verifyWorkOrder
+      x-permissions: [maintenance.verify]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      description: "Verification decisions are actions, not work-order states. VERIFY changes AWAITING_VERIFICATION to COMPLETED. REJECT requires a non-empty reason, returns the work order to IN_PROGRESS, stores the reason in remarks, and records an audit event. This action never changes official operating hours."
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/WorkOrderVerificationRequest' } } } }
+      responses:
+        '200': { description: "VERIFY completes the work order; REJECT returns it to IN_PROGRESS. Maintenance-cycle data may advance on verification, but official operating hours do not change.", content: { application/json: { schema: { $ref: '#/components/schemas/WorkOrderResponse' } } } }
+  /breakdowns:
+    get:
+      tags: [Maintenance and Repairs]
+      operationId: listBreakdowns
+      x-permissions: [repairs.read]
+      parameters: [{ $ref: '#/components/parameters/Page' }, { $ref: '#/components/parameters/PageSize' }, { name: status, in: query, schema: { $ref: '#/components/schemas/RepairStatus' } }, { name: severity, in: query, schema: { $ref: '#/components/schemas/Severity' } }, { $ref: '#/components/parameters/Sort' }, { $ref: '#/components/parameters/Order' }]
+      responses:
+        '200': { description: "Breakdown page", content: { application/json: { schema: { $ref: '#/components/schemas/PagedBreakdownResponse' } } } }
+    post:
+      tags: [Maintenance and Repairs]
+      operationId: reportBreakdown
+      x-permissions: [repairs.report]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/BreakdownCreate' } } } }
+      responses:
+        '201': { description: "Breakdown reported", content: { application/json: { schema: { $ref: '#/components/schemas/BreakdownResponse' } } } }
+  /breakdowns/{breakdownId}:
+    parameters: [{ name: breakdownId, in: path, required: true, schema: { $ref: '#/components/schemas/UUID' } }]
+    get:
+      tags: [Maintenance and Repairs]
+      operationId: getBreakdown
+      x-permissions: [repairs.read]
+      responses:
+        '200': { description: "Breakdown and repair record", content: { application/json: { schema: { $ref: '#/components/schemas/BreakdownResponse' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /breakdowns/{breakdownId}/status:
+    parameters: [{ name: breakdownId, in: path, required: true, schema: { $ref: '#/components/schemas/UUID' } }]
+    post:
+      tags: [Maintenance and Repairs]
+      operationId: updateBreakdownStatus
+      x-permissions: [repairs.update]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [status, reason, expectedVersion], properties: { status: { $ref: '#/components/schemas/RepairStatus' }, reason: { type: string }, expectedVersion: { type: integer, minimum: 1 } }, additionalProperties: false } } } }
+      responses:
+        '200': { description: "Updated repair status", content: { application/json: { schema: { $ref: '#/components/schemas/BreakdownResponse' } } } }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /breakdowns/{breakdownId}/return-to-service:
+    parameters: [{ name: breakdownId, in: path, required: true, schema: { $ref: '#/components/schemas/UUID' } }]
+    post:
+      tags: [Maintenance and Repairs]
+      operationId: returnEquipmentToService
+      x-permissions: [repairs.return_to_service]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [returnedAt, condition, reason], properties: { returnedAt: { $ref: '#/components/schemas/Timestamp' }, condition: { type: string }, reason: { type: string } }, additionalProperties: false } } } }
+      responses:
+        '200': { description: "Returned only after safety restrictions are cleared", content: { application/json: { schema: { $ref: '#/components/schemas/BreakdownResponse' } } } }
+        '422': { $ref: '#/components/responses/DomainError' }
+  /equipment/{equipmentId}/maintenance-risk:
+    parameters: [{ $ref: '#/components/parameters/EquipmentId' }]
+    get:
+      tags: [AI, Maintenance and Repairs]
+      operationId: getMaintenanceRiskInsight
+      x-permissions: [ai.use, maintenance.read]
+      responses:
+        '200': { description: "Advisory risk insight or explicit insufficient-data result", content: { application/json: { schema: { $ref: '#/components/schemas/AIAnswerResponse' } } } }
+        '503': { $ref: '#/components/responses/AIUnavailable' }
+  /notifications:
+    get:
+      tags: [Notifications and Audit]
+      operationId: listNotifications
+      x-permissions: [notifications.read]
+      parameters: [{ $ref: '#/components/parameters/Page' }, { $ref: '#/components/parameters/PageSize' }, { name: status, in: query, schema: { $ref: '#/components/schemas/NotificationStatus' } }, { name: kind, in: query, schema: { type: string } }, { $ref: '#/components/parameters/Sort' }, { $ref: '#/components/parameters/Order' }]
+      responses:
+        '200': { description: "Current user's notification page", content: { application/json: { schema: { $ref: '#/components/schemas/PagedNotificationResponse' } } } }
+  /notifications/count:
+    get:
+      tags: [Notifications and Audit]
+      operationId: getNotificationCount
+      description: In-app unread count polling endpoint. The client polling interval is configurable; no push, WebSocket, email, or SMS delivery is defined.
+      x-permissions: [notifications.read]
+      responses:
+        '200': { description: "Unread count for the current user", content: { application/json: { schema: { $ref: '#/components/schemas/NotificationCountResponse' }, example: { data: { unreadCount: 4 }, meta: { requestId: req_01JEXAMPLE } } } } }
+  /notifications/{notificationId}/read:
+    parameters: [{ $ref: '#/components/parameters/NotificationId' }]
+    post:
+      tags: [Notifications and Audit]
+      operationId: markNotificationRead
+      x-permissions: [notifications.read]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      responses:
+        '200': { description: "Updated notification", content: { application/json: { schema: { $ref: '#/components/schemas/NotificationResponse' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /notifications/read-all:
+    post:
+      tags: [Notifications and Audit]
+      operationId: markAllNotificationsRead
+      x-permissions: [notifications.read]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody: { content: { application/json: { schema: { type: object, properties: { before: { $ref: '#/components/schemas/Timestamp' } }, additionalProperties: false } } } }
+      responses:
+        '200': { description: "Count marked read", content: { application/json: { schema: { $ref: '#/components/schemas/UpdatedCountResponse' } } } }
+  /analytics/utilization:
+    get:
+      tags: [Dashboards and Reports]
+      operationId: getUtilizationAnalytics
+      description: Utilization percent is 100 times verified operating-hour deltas divided by scheduled serviceable hours. Denominator excludes recorded maintenance, repair, and safety-hold intervals. Unallocated serviceable equipment stays in the denominator. Missing schedule or sufficient verified meter evidence returns null plus unavailableReason. Under-maintenance equipment is reported separately and excluded from the denominator.
+      x-permissions: [reports.read]
+      parameters: [{ name: projectId, in: query, schema: { $ref: '#/components/schemas/UUID' } }, { name: siteId, in: query, schema: { $ref: '#/components/schemas/UUID' } }, { name: from, in: query, required: true, schema: { $ref: '#/components/schemas/Date' } }, { name: through, in: query, required: true, schema: { $ref: '#/components/schemas/Date' } }]
+      responses:
+        '200': { description: "Utilization with explicit denominator or unavailable reason", content: { application/json: { schema: { $ref: '#/components/schemas/UtilizationResponse' } } } }
+  /analytics/idle:
+    get:
+      tags: [Dashboards and Reports]
+      operationId: getIdleAnalytics
+      description: Idle requires AVAILABLE status, no active allocation/deployment, no open movement or maintenance/repair work order or safety hold, and verified readings demonstrating zero operating-hour increase. Unallocated equipment can be idle. Under-maintenance, unavailable, and insufficient-evidence units are excluded from idle and separately classified in summary data.
+      x-permissions: [reports.read]
+      parameters: [{ $ref: '#/components/parameters/Page' }, { $ref: '#/components/parameters/PageSize' }, { name: projectId, in: query, schema: { $ref: '#/components/schemas/UUID' } }, { name: siteId, in: query, schema: { $ref: '#/components/schemas/UUID' } }, { name: minIdleDays, in: query, schema: { type: integer, minimum: 0 } }, { name: asOf, in: query, schema: { $ref: '#/components/schemas/Date' } }, { $ref: '#/components/parameters/Sort' }, { $ref: '#/components/parameters/Order' }]
+      responses:
+        '200': { description: "Verified idle records only", content: { application/json: { schema: { $ref: '#/components/schemas/IdleAnalyticsResponse' } } } }
+  /analytics/availability:
+    get:
+      tags: [Dashboards and Reports]
+      operationId: getAvailabilityAnalytics
+      x-permissions: [reports.read]
+      parameters: [{ name: from, in: query, required: true, schema: { $ref: '#/components/schemas/Date' } }, { name: through, in: query, required: true, schema: { $ref: '#/components/schemas/Date' } }, { name: projectId, in: query, schema: { $ref: '#/components/schemas/UUID' } }]
+      responses:
+        '200': { description: "Authorized availability counts", content: { application/json: { schema: { $ref: '#/components/schemas/AvailabilityAnalyticsResponse' } } } }
+  /analytics/demand:
+    get:
+      tags: [Dashboards and Reports]
+      operationId: getDemandAnalytics
+      x-permissions: [reports.read]
+      parameters: [{ name: from, in: query, required: true, schema: { $ref: '#/components/schemas/Date' } }, { name: through, in: query, required: true, schema: { $ref: '#/components/schemas/Date' } }, { name: projectId, in: query, schema: { $ref: '#/components/schemas/UUID' } }]
+      responses:
+        '200': { description: "Authorized demand versus confirmed and expected supply", content: { application/json: { schema: { $ref: '#/components/schemas/DemandAnalyticsResponse' } } } }
+  /search:
+    get:
+      tags: [Dashboards and Reports]
+      operationId: globalSearch
+      parameters: [{ name: q, in: query, required: true, schema: { type: string, minLength: 1 } }, { name: types, in: query, schema: { type: array, items: { type: string } }, style: form, explode: false }, { name: projectId, in: query, schema: { $ref: '#/components/schemas/UUID' } }, { $ref: '#/components/parameters/Page' }, { $ref: '#/components/parameters/PageSize' }, { $ref: '#/components/parameters/Sort' }, { $ref: '#/components/parameters/Order' }]
+      responses:
+        '200': { description: "Search after session-derived scope filtering", content: { application/json: { schema: { $ref: '#/components/schemas/PagedSearchResponse' } } } }
+  /reports:
+    get:
+      tags: [Dashboards and Reports]
+      operationId: listReportData
+      description: Reporting timezone is Asia/Kolkata, currency is INR, and from/through are inclusive business dates interpreted in Asia/Kolkata.
+      x-permissions: [reports.read]
+      parameters: [{ name: type, in: query, required: true, schema: { $ref: '#/components/schemas/ReportType' } }, { name: from, in: query, description: Inclusive report start date in Asia/Kolkata business timezone., schema: { $ref: '#/components/schemas/Date' } }, { name: through, in: query, description: Inclusive report end date in Asia/Kolkata business timezone., schema: { $ref: '#/components/schemas/Date' } }, { name: projectId, in: query, schema: { $ref: '#/components/schemas/UUID' } }, { name: siteId, in: query, schema: { $ref: '#/components/schemas/UUID' } }]
+      responses:
+        '200': { description: "Authorized report preview data", content: { application/json: { schema: { $ref: '#/components/schemas/ReportDataResponse' } } } }
+  /dashboard:
+    get:
+      tags: [Dashboards and Reports]
+      operationId: getRoleDashboard
+      parameters: [{ name: from, in: query, schema: { $ref: '#/components/schemas/Date' } }, { name: through, in: query, schema: { $ref: '#/components/schemas/Date' } }]
+      responses:
+        '200': { description: "Role-specific dashboard, scoped by backend", content: { application/json: { schema: { $ref: '#/components/schemas/DashboardResponse' } } } }
+  /reports/{type}:
+    parameters: [{ name: type, in: path, required: true, schema: { $ref: '#/components/schemas/ReportType' } }]
+    get:
+      tags: [Dashboards and Reports]
+      operationId: getReport
+      x-permissions: [reports.read]
+      description: Reporting timezone is Asia/Kolkata, currency is INR, and from/through are inclusive business dates interpreted in Asia/Kolkata.
+      parameters: [{ $ref: '#/components/parameters/Page' }, { $ref: '#/components/parameters/PageSize' }, { name: from, in: query, description: Inclusive report start date in Asia/Kolkata business timezone., schema: { $ref: '#/components/schemas/Date' } }, { name: through, in: query, description: Inclusive report end date in Asia/Kolkata business timezone., schema: { $ref: '#/components/schemas/Date' } }, { name: projectId, in: query, schema: { $ref: '#/components/schemas/UUID' } }, { name: siteId, in: query, schema: { $ref: '#/components/schemas/UUID' } }]
+      responses:
+        '200': { description: "Permission-scoped report data", content: { application/json: { schema: { $ref: '#/components/schemas/ReportDataResponse' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /report-exports:
+    post:
+      tags: [Dashboards and Reports]
+      operationId: createReportExport
+      description: Reporting timezone is Asia/Kolkata and date bounds are inclusive. If the authorized matching result contains at most 25,000 rows, return the requested CSV/XLSX/PDF synchronously as a private file stream with 200. If it contains more than 25,000 rows, enqueue the export and return 202 with an ExportJob. Optional maxRows is a caller cap and cannot exceed 25,000; it does not change the async threshold. No maximum file-byte size is set. Currency-valued report columns use INR.
+      x-permissions: [reports.export]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ExportCreate' }, example: { type: UTILIZATION, format: XLSX, filters: { from: '2026-09-01', through: '2026-09-30' } } } }
+      responses:
+        '200':
+          description: Synchronous private export file when result contains at most 25,000 rows.
+          headers:
+            Content-Disposition: { schema: { type: string }, description: Attachment filename. }
+          content:
+            text/csv: { schema: { type: string, format: binary } }
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet: { schema: { type: string, format: binary } }
+            application/pdf: { schema: { type: string, format: binary } }
+        '202': { description: "Export queued", content: { application/json: { schema: { $ref: '#/components/schemas/ExportJobResponse' } } } }
+  /report-exports/{exportId}:
+    parameters: [{ $ref: '#/components/parameters/ExportId' }]
+    get:
+      tags: [Dashboards and Reports]
+      operationId: getReportExport
+      x-permissions: [reports.export]
+      responses:
+        '200': { description: "Export job state", content: { application/json: { schema: { $ref: '#/components/schemas/ExportJobResponse' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /report-exports/{exportId}/download:
+    parameters: [{ $ref: '#/components/parameters/ExportId' }]
+    get:
+      tags: [Dashboards and Reports]
+      operationId: downloadReportExport
+      x-permissions: [reports.export]
+      responses:
+        '200':
+          description: Authorized export file stream; private, short-lived download.
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /ai/operations-assistant:
+    post:
+      tags: [AI]
+      operationId: askOperationsAssistant
+      x-permissions: [ai.use]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/AssistantRequest' }, example: { question: 'Which excavators need service soon?', projectId: 2a47ee69-7c11-4fda-bdc7-d83c305a1520 } } } }
+      responses:
+        '200': { description: "Full normalized response; never a workflow approval", content: { application/json: { schema: { $ref: '#/components/schemas/AIAnswerResponse' } } } }
+        '503': { $ref: '#/components/responses/AIUnavailable' }
+  /ai/management-summaries:
+    post:
+      tags: [AI]
+      operationId: createManagementSummary
+      x-permissions: [ai.use]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/SummaryRequest' } } } }
+      responses:
+        '200': { description: "AI summary grounded in authorized actual metrics", content: { application/json: { schema: { $ref: '#/components/schemas/AIAnswerResponse' } } } }
+        '503': { $ref: '#/components/responses/AIUnavailable' }
+  /ai/idle-redeployment:
+    post:
+      tags: [AI]
+      operationId: suggestIdleRedeployment
+      x-permissions: [ai.use]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody: { content: { application/json: { schema: { type: object, properties: { projectId: { $ref: '#/components/schemas/UUID' }, siteId: { $ref: '#/components/schemas/UUID' }, asOf: { $ref: '#/components/schemas/Timestamp' }, minIdleDays: { type: integer, minimum: 0 } }, additionalProperties: false } } } }
+      responses:
+        '200': { description: "Advisory redeployment analysis", content: { application/json: { schema: { $ref: '#/components/schemas/AIAnswerResponse' } } } }
+        '503': { $ref: '#/components/responses/AIUnavailable' }
+  /ai/maintenance-summaries:
+    post:
+      tags: [AI]
+      operationId: summarizeMaintenanceReport
+      x-permissions: [ai.use, maintenance.read]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { workOrderId: { $ref: '#/components/schemas/UUID' }, attachmentIds: { type: array, items: { $ref: '#/components/schemas/UUID' } }, question: { type: string } }, additionalProperties: false } } } }
+      responses:
+        '200': { description: "Draft summary for authorized review", content: { application/json: { schema: { $ref: '#/components/schemas/AIAnswerResponse' } } } }
+  /ai/data-quality-insights:
+    post:
+      tags: [AI]
+      operationId: getDataQualityInsights
+      x-permissions: [ai.use]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody: { content: { application/json: { schema: { type: object, properties: { projectId: { $ref: '#/components/schemas/UUID' }, siteId: { $ref: '#/components/schemas/UUID' }, equipmentId: { $ref: '#/components/schemas/UUID' } }, additionalProperties: false } } } }
+      responses:
+        '200': { description: "Reviewable data-quality insights", content: { application/json: { schema: { $ref: '#/components/schemas/AIAnswerResponse' } } } }
+  /ai/provider-status:
+    get:
+      tags: [AI]
+      operationId: getAIProviderStatus
+      x-permissions: [ai.configure]
+      responses:
+        '200': { description: 'Sanitized provider availability and configured fallback order; no credentials or prompt data', content: { application/json: { schema: { $ref: '#/components/schemas/AIProviderHealthResponse' }, example: { data: { checkedAt: '2026-10-11T08:30:00Z', providers: [{ alias: primary, status: DEGRADED, isPrimary: true, fallbackOrder: 1, latencyMs: 840, lastSuccessAt: '2026-10-11T08:00:00Z', lastErrorCode: UPSTREAM_TIMEOUT }] }, meta: { requestId: req_01JEXAMPLE } } } } }
+  /ai/interactions:
+    get:
+      tags: [AI]
+      operationId: listAIInteractions
+      x-permissions: [ai.use]
+      parameters: [{ $ref: '#/components/parameters/Page' }, { $ref: '#/components/parameters/PageSize' }, { name: task, in: query, schema: { type: string } }, { name: from, in: query, schema: { $ref: '#/components/schemas/Date' } }, { name: to, in: query, schema: { $ref: '#/components/schemas/Date' } }, { $ref: '#/components/parameters/Sort' }, { $ref: '#/components/parameters/Order' }]
+      responses:
+        '200': { description: "Scoped AI interaction history", content: { application/json: { schema: { $ref: '#/components/schemas/PagedAIInteractionResponse' } } } }
+  /ai/interactions/{interactionId}:
+    parameters: [{ name: interactionId, in: path, required: true, schema: { $ref: '#/components/schemas/UUID' } }]
+    get:
+      tags: [AI]
+      operationId: getAIInteraction
+      x-permissions: [ai.use]
+      responses:
+        '200': { description: "Scoped AI interaction detail", content: { application/json: { schema: { $ref: '#/components/schemas/AIInteractionResponse' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /audit-events:
+    get:
+      tags: [Notifications and Audit]
+      operationId: listAuditEvents
+      x-permissions: [audit.read]
+      parameters: [{ $ref: '#/components/parameters/Page' }, { $ref: '#/components/parameters/PageSize' }, { name: resourceType, in: query, schema: { type: string } }, { name: resourceId, in: query, schema: { $ref: '#/components/schemas/UUID' } }, { name: from, in: query, schema: { $ref: '#/components/schemas/Timestamp' } }, { name: to, in: query, schema: { $ref: '#/components/schemas/Timestamp' } }, { $ref: '#/components/parameters/Sort' }, { $ref: '#/components/parameters/Order' }]
+      responses:
+        '200': { description: "Read-only scoped audit events", content: { application/json: { schema: { $ref: '#/components/schemas/PagedAuditResponse' } } } }
+  /audit-events/{eventId}:
+    parameters: [{ name: eventId, in: path, required: true, schema: { $ref: '#/components/schemas/UUID' } }]
+    get:
+      tags: [Notifications and Audit]
+      operationId: getAuditEvent
+      x-permissions: [audit.read]
+      responses:
+        '200': { description: "Read-only audit record", content: { application/json: { schema: { $ref: '#/components/schemas/AuditEventResponse' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /attachments:
+    post:
+      tags: [Attachments]
+      operationId: uploadAttachment
+      x-permissions: [attachments.upload]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema: { $ref: '#/components/schemas/AttachmentUpload' }
+            encoding:
+              file:
+                contentType: application/pdf, image/jpeg, image/png, text/csv
+      responses:
+        '201': { description: "Private attachment metadata", content: { application/json: { schema: { $ref: '#/components/schemas/AttachmentResponse' } } } }
+        '413': { $ref: '#/components/responses/FileTooLarge' }
+        '415': { $ref: '#/components/responses/UnsupportedMedia' }
+        '422': { $ref: '#/components/responses/DomainError' }
+  /attachments/{attachmentId}:
+    parameters: [{ $ref: '#/components/parameters/AttachmentId' }]
+    get:
+      tags: [Attachments]
+      operationId: getAttachment
+      x-permissions: [attachments.read]
+      responses:
+        '200': { description: "Attachment metadata", content: { application/json: { schema: { $ref: '#/components/schemas/AttachmentResponse' } } } }
+    delete:
+      tags: [Attachments]
+      operationId: softDeleteAttachment
+      x-permissions: [attachments.upload]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [reason], properties: { reason: { type: string } }, additionalProperties: false } } } }
+      responses:
+        '204': { description: "Attachment soft-deleted and audited." }
+  /attachments/{attachmentId}/download:
+    parameters: [{ $ref: '#/components/parameters/AttachmentId' }]
+    get:
+      tags: [Attachments]
+      operationId: downloadAttachment
+      x-permissions: [attachments.read]
+      responses:
+        '200': { description: "Authorized private file stream; available only after scanStatus=CLEAN", content: { application/octet-stream: { schema: { type: string, format: binary } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /equipment/{equipmentId}/maintenance-schedule:
+    parameters: [{ $ref: '#/components/parameters/EquipmentId' }]
+    patch:
+      tags: [Maintenance and Repairs]
+      operationId: updateEquipmentMaintenanceSchedule
+      x-permissions: [maintenance.configure]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [intervalHours, effectiveFrom, reason], properties: { intervalHours: { type: number, exclusiveMinimum: 0 }, alertBands: { type: object, properties: { upcomingAtOrBelowHours: { type: number, minimum: 0 } } }, effectiveFrom: { $ref: '#/components/schemas/Date' }, reason: { type: string } }, additionalProperties: false } } } }
+      responses:
+        '200': { description: "Schedule and recalculated next threshold", content: { application/json: { schema: { $ref: '#/components/schemas/MaintenanceScheduleResponse' } } } }
+  /settings/ai:
+    get:
+      tags: [AI]
+      operationId: getAISettings
+      description: Provider allowlist and fallback aliases only. Secrets are held in server-side secret storage. Only permission-scoped, minimized/redacted data may be sent to approved providers; raw attachments and unrelated PII are excluded unless specifically approved.
+      x-permissions: [ai.configure]
+      responses:
+        '200': { description: "Provider aliases and configuration, no credentials", content: { application/json: { schema: { $ref: '#/components/schemas/AISettingsResponse' } } } }
+    patch:
+      tags: [AI]
+      operationId: updateAISettings
+      description: Provider aliases must come from the deployment-approved allowlist.
+      x-permissions: [ai.configure]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/AISettingsUpdate' } } } }
+      responses:
+        '200': { description: "Updated AI settings; secrets excluded", content: { application/json: { schema: { $ref: '#/components/schemas/AISettingsResponse' } } } }
+  /settings/notifications:
+    get:
+      tags: [Notifications and Audit]
+      operationId: getNotificationSettings
+      x-permissions: [settings.manage]
+      responses:
+        '200': { description: "In-app notification templates and thresholds; external delivery channels are not approved.", content: { application/json: { schema: { $ref: '#/components/schemas/NotificationSettingsResponse' } } } }
+    patch:
+      tags: [Notifications and Audit]
+      operationId: updateNotificationSettings
+      x-permissions: [settings.manage]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/NotificationSettingsUpdate' } } } }
+      responses:
+        '200': { description: "Updated in-app notification templates and thresholds.", content: { application/json: { schema: { $ref: '#/components/schemas/NotificationSettingsResponse' } } } }
+  /health/live:
+    get:
+      tags: [Authentication]
+      operationId: liveness
+      security: []
+      responses: { '200': { description: "Process is live", content: { application/json: { schema: { $ref: '#/components/schemas/HealthResponse' } } } } }
+  /health/ready:
+    get:
+      tags: [Authentication]
+      operationId: readiness
+      security: []
+      responses:
+        '200': { description: "Dependencies ready", content: { application/json: { schema: { $ref: '#/components/schemas/HealthResponse' } } } }
+        '503': { $ref: '#/components/responses/DomainError' }
+  /work-orders/{workOrderId}/start:
+    parameters: [{ $ref: '#/components/parameters/WorkOrderId' }]
+    post:
+      tags: [Maintenance and Repairs]
+      operationId: startWorkOrder
+      x-permissions: [maintenance.update]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody: { content: { application/json: { schema: { type: object, properties: { startedAt: { $ref: '#/components/schemas/Timestamp' } }, additionalProperties: false } } } }
+      responses:
+        '200': { description: "Work order started", content: { application/json: { schema: { $ref: '#/components/schemas/WorkOrderResponse' } } } }
+components:
+  securitySchemes:
+    SessionCookie:
+      type: apiKey
+      in: cookie
+      name: astrak_session
+      description: Opaque server-side session cookie; never store session ID in JavaScript.
+    CsrfHeader:
+      type: apiKey
+      in: header
+      name: X-CSRF-Token
+      description: Required with SessionCookie on every state-changing authenticated operation.
+  parameters:
+    Page: { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+    PageSize: { name: pageSize, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 25 } }
+    Sort: { name: sort, in: query, description: Allowlisted field for this route., schema: { type: string } }
+    Order: { name: order, in: query, schema: { type: string, enum: [asc, desc], default: desc } }
+    UserId: { name: userId, in: path, required: true, schema: { $ref: '#/components/schemas/UUID' } }
+    ProjectId: { name: projectId, in: path, required: true, schema: { $ref: '#/components/schemas/UUID' } }
+    SiteId: { name: siteId, in: path, required: true, schema: { $ref: '#/components/schemas/UUID' } }
+    EquipmentId: { name: equipmentId, in: path, required: true, schema: { $ref: '#/components/schemas/UUID' } }
+    RequirementId: { name: requirementId, in: path, required: true, schema: { $ref: '#/components/schemas/UUID' } }
+    AllocationId: { name: allocationId, in: path, required: true, schema: { $ref: '#/components/schemas/UUID' } }
+    MovementId: { name: movementId, in: path, required: true, schema: { $ref: '#/components/schemas/UUID' } }
+    ReadingId: { name: readingId, in: path, required: true, schema: { $ref: '#/components/schemas/UUID' } }
+    WorkOrderId: { name: workOrderId, in: path, required: true, schema: { $ref: '#/components/schemas/UUID' } }
+    NotificationId: { name: notificationId, in: path, required: true, schema: { $ref: '#/components/schemas/UUID' } }
+    ExportId: { name: exportId, in: path, required: true, schema: { $ref: '#/components/schemas/UUID' } }
+    AttachmentId: { name: attachmentId, in: path, required: true, schema: { $ref: '#/components/schemas/UUID' } }
+  responses:
+    ValidationError:
+      description: Request validation failed.
+      content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' }, example: { error: { code: VALIDATION_ERROR, message: The request is invalid., requestId: req_01JEXAMPLE, details: [{ field: expectedReleaseDate, code: BEFORE_DEPLOYMENT, message: Must be on or after planned deployment date. }] } } } }
+    Unauthorized:
+      description: Missing, expired, or invalid session.
+      content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' }, example: { error: { code: UNAUTHENTICATED, message: Authentication is required., requestId: req_01JEXAMPLE } } } }
+    Forbidden:
+      description: Authenticated actor lacks permission or CSRF validation failed.
+      content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } }
+    NotFound:
+      description: Record not found or outside actor's scope.
+      content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } }
+    Conflict:
+      description: Duplicate, concurrent update, overlap, or invalid transition conflict.
+      content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' }, example: { error: { code: ALLOCATION_OVERLAP, message: The equipment is committed during part of this period., requestId: req_01JEXAMPLE, details: [] } } } }
+    DomainError:
+      description: Business rule prevents the action.
+      content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } }
+    RateLimited:
+      description: Rate limit exceeded; see Retry-After.
+      headers: { Retry-After: { schema: { type: integer } } }
+      content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } }
+    AIUnavailable:
+      description: Configured AI providers unavailable; core operations remain available.
+      content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' }, example: { error: { code: AI_PROVIDERS_UNAVAILABLE, message: AI assistance is temporarily unavailable., requestId: req_01JEXAMPLE } } } }
+    FileTooLarge:
+      description: Uploaded file exceeds configured limit.
+      content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } }
+    UnsupportedMedia:
+      description: File type is not permitted by configured policy.
+      content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } }
+  schemas:
+    UUID: { type: string, format: uuid }
+    Timestamp: { type: string, format: date-time, description: "RFC 3339 timestamp in UTC." }
+    Date: { type: string, format: date, description: "ISO date-only value." }
+    HumanRole:
+      type: string
+      enum: [ADMINISTRATOR, PROJECT_DIRECTOR, PROJECT_MANAGER, SITE_SUPERVISOR, MAINTENANCE_ENGINEER, MANAGEMENT]
+      description: Canonical role enum. Friendly labels are frontend-only.
+    PermissionKey:
+      type: string
+      enum: [users.manage, settings.manage, equipment.read, equipment.create, equipment.update, equipment.decommission, projects.read, projects.manage, sites.read, sites.manage, requirements.read, requirements.create, requirements.submit, requirements.review, allocations.read, allocations.request, allocations.approve, allocations.dispatch, allocations.deploy, allocations.release, movements.read, movements.request, movements.approve, movements.dispatch, movements.receive, readings.read, readings.submit, readings.verify, readings.correct, maintenance.read, maintenance.create, maintenance.update, maintenance.complete, maintenance.verify, maintenance.configure, repairs.read, repairs.report, repairs.update, repairs.return_to_service, notifications.read, notifications.manage, reports.read, reports.export, audit.read, attachments.read, attachments.upload, ai.use, ai.configure]
+    AccountStatus: { type: string, enum: [INVITED, ACTIVE, SUSPENDED, DEACTIVATED] }
+    ProjectStatus: { type: string, enum: [PLANNED, ACTIVE, ON_HOLD, COMPLETED, CANCELLED] }
+    SiteStatus: { type: string, enum: [ACTIVE, INACTIVE, CLOSED] }
+    EquipmentStatus: { type: string, enum: [AVAILABLE, ALLOCATED, IN_USE, IDLE, UNDER_INSPECTION, UNDER_REPAIR, UNDER_PREVENTIVE_MAINTENANCE, AWAITING_DEPLOYMENT, DECOMMISSIONED, IN_TRANSPORT] }
+    OwnershipType: { type: string, enum: [OWNED, LEASED, HIRED] }
+    RequirementStatus: { type: string, enum: [DRAFT, SUBMITTED, UNDER_REVIEW, APPROVED, PARTIALLY_FULFILLED, REJECTED, FULFILLED, CANCELLED] }
+    AllocationStatus: { type: string, enum: [DRAFT, SUBMITTED, UNDER_REVIEW, APPROVED, REJECTED, SCHEDULED, DISPATCHED, DEPLOYED, RELEASE_REQUESTED, RELEASED, CANCELLED] }
+    MovementStatus: { type: string, enum: [REQUESTED, APPROVED, IN_TRANSIT, RECEIVED, CANCELLED] }
+    ReadingStatus: { type: string, enum: [SUBMITTED, VERIFIED, REJECTED, CORRECTION_REQUESTED, SUPERSEDED] }
+    ReadingSource: { type: string, enum: [MANUAL, IMPORTED, TELEMETRY] }
+    MaintenanceType: { type: string, enum: [PREVENTIVE, INSPECTION, CORRECTIVE, REPAIR] }
+    WorkOrderStatus: { type: string, enum: [DRAFT, OPEN, SCHEDULED, IN_PROGRESS, AWAITING_PARTS, AWAITING_VERIFICATION, COMPLETED, CANCELLED], description: "The eight work-order states. VERIFY and REJECT are verification decisions, not states. DRAFT creation, AWAITING_PARTS transitions, and cancellation workflows are not currently supported." }
+    WorkOrderTaskStatus: { type: string, enum: [PENDING, IN_PROGRESS, COMPLETED, BLOCKED] }
+    RepairStatus: { type: string, enum: [REPORTED, AWAITING_INSPECTION, DIAGNOSIS_IN_PROGRESS, AWAITING_PARTS, UNDER_REPAIR, AWAITING_VERIFICATION, COMPLETED, RETURNED_TO_SERVICE, CANCELLED] }
+    Priority: { type: string, enum: [LOW, NORMAL, HIGH, URGENT] }
+    Severity: { type: string, enum: [LOW, MEDIUM, HIGH, CRITICAL] }
+    MaintenanceAlertLevel: { type: string, enum: [NORMAL, UPCOMING, DUE, OVERDUE, IN_PROGRESS, COMPLETED] }
+    NotificationStatus: { type: string, enum: [UNREAD, READ, DISMISSED] }
+    ReportType: { type: string, enum: [EQUIPMENT_INVENTORY, ALLOCATIONS, MOVEMENTS, OPERATING_HOURS, UTILIZATION, MAINTENANCE_DUE, REPAIRS, REQUIREMENTS, IDLE_EQUIPMENT, AUDIT_ACTIVITY] }
+    ExportFormat: { type: string, enum: [CSV, XLSX, PDF] }
+    EnvelopeMeta:
+      type: object
+      required: [requestId]
+      properties: { requestId: { type: string } }
+    PageMeta:
+      allOf:
+        - { $ref: '#/components/schemas/EnvelopeMeta' }
+        - type: object
+          required: [page, pageSize, total, totalPages]
+          properties: { page: { type: integer, minimum: 1 }, pageSize: { type: integer, minimum: 1, maximum: 100 }, total: { type: integer, minimum: 0 }, totalPages: { type: integer, minimum: 0 } }
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties: { email: { type: string, format: email }, password: { type: string, format: password } }
+      additionalProperties: false
+    User:
+      type: object
+      required: [id, fullName, email, role, status, projectIds, siteIds, permissions, lastLoginAt, createdAt, updatedAt]
+      properties:
+        id: { $ref: '#/components/schemas/UUID' }
+        fullName: { type: string }
+        email: { type: string, format: email }
+        role: { $ref: '#/components/schemas/HumanRole' }
+        status: { $ref: '#/components/schemas/AccountStatus' }
+        projectIds: { type: array, items: { $ref: '#/components/schemas/UUID' } }
+        siteIds: { type: array, items: { $ref: '#/components/schemas/UUID' } }
+        permissions: { type: array, items: { $ref: '#/components/schemas/PermissionKey' } }
+        lastLoginAt: { oneOf: [{ $ref: '#/components/schemas/Timestamp' }, { type: 'null' }] }
+        createdAt: { $ref: '#/components/schemas/Timestamp' }
+        updatedAt: { $ref: '#/components/schemas/Timestamp' }
+      additionalProperties: false
+    Scope:
+      type: object
+      required: [projectIds, siteIds]
+      properties: { projectIds: { type: array, items: { $ref: '#/components/schemas/UUID' } }, siteIds: { type: array, items: { $ref: '#/components/schemas/UUID' } } }
+    LoginResponse:
+      type: object
+      required: [data, meta]
+      properties: { data: { type: object, required: [user, csrfToken, expiresAt], properties: { user: { $ref: '#/components/schemas/User' }, csrfToken: { type: string }, expiresAt: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], description: 'Current idle expiry, capped by the 12-hour absolute session lifetime.' } } }, meta: { $ref: '#/components/schemas/EnvelopeMeta' } }
+    SessionResponse:
+      type: object
+      required: [data, meta]
+      properties: { data: { type: object, required: [user, permissions, scope, csrfToken, expiresAt], properties: { user: { $ref: '#/components/schemas/User' }, permissions: { type: array, items: { $ref: '#/components/schemas/PermissionKey' } }, scope: { $ref: '#/components/schemas/Scope' }, csrfToken: { type: string }, expiresAt: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], description: 'Current idle expiry, capped by the 12-hour absolute session lifetime; idle timeout is 30 minutes.' } } }, meta: { $ref: '#/components/schemas/EnvelopeMeta' } }
+    AcceptedResponse: { type: object, properties: { data: { type: object, properties: { accepted: { const: true } } }, meta: { $ref: '#/components/schemas/EnvelopeMeta' } } }
+    RoleListResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items: { type: object, required: [name, permissions], properties: { name: { $ref: '#/components/schemas/HumanRole' }, permissions: { type: array, items: { $ref: '#/components/schemas/PermissionKey' } } } }
+        meta: { $ref: '#/components/schemas/EnvelopeMeta' }
+    PermissionListResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data: { type: array, items: { type: object, required: [key, description], properties: { key: { $ref: '#/components/schemas/PermissionKey' }, description: { type: string } } } }
+        meta: { $ref: '#/components/schemas/EnvelopeMeta' }
+    CreateUserRequest:
+      type: object
+      required: [email, fullName, role, projectIds, siteIds]
+      properties: { email: { type: string, format: email }, fullName: { type: string }, role: { $ref: '#/components/schemas/HumanRole' }, projectIds: { type: array, items: { $ref: '#/components/schemas/UUID' } }, siteIds: { type: array, items: { $ref: '#/components/schemas/UUID' } }, permissionGrants: { type: array, items: { $ref: '#/components/schemas/PermissionKey' } } }
+      additionalProperties: false
+    UpdateUserRequest:
+      type: object
+      properties: { fullName: { type: string }, projectIds: { type: array, items: { $ref: '#/components/schemas/UUID' } }, siteIds: { type: array, items: { $ref: '#/components/schemas/UUID' } } }
+      additionalProperties: false
+    UserResponse: { type: object, required: [data, meta], properties: { data: { $ref: '#/components/schemas/User' }, meta: { $ref: '#/components/schemas/EnvelopeMeta' } } }
+    PagedUserResponse: { type: object, required: [data, meta], properties: { data: { type: array, items: { $ref: '#/components/schemas/User' } }, meta: { $ref: '#/components/schemas/PageMeta' } } }
+    LocationRef:
+      type: object
+      required: [kind, projectId, siteId, label]
+      properties:
+        kind: { type: string, enum: [SITE, POOL, STORAGE, REPAIR_FACILITY, OTHER] }
+        projectId: { oneOf: [{ $ref: '#/components/schemas/UUID' }, { type: 'null' }] }
+        siteId: { oneOf: [{ $ref: '#/components/schemas/UUID' }, { type: 'null' }] }
+        label: { type: [string, 'null'] }
+      additionalProperties: false
+    Equipment:
+      type: object
+      required: [id, equipmentCode, name, categoryId, type, manufacturer, make, model, serialNumber, assetTag, ownershipType, capacity, specifications, acquiredOn, currentStatus, currentLocation, currentProjectId, currentSiteId, latestVerifiedHours, lastMaintenanceAt, lastMaintenanceHours, nextMaintenanceThreshold, maintenanceIntervalHours, responsibleDepartment, remarks, createdAt, updatedAt]
+      properties:
+        id: { $ref: '#/components/schemas/UUID' }
+        equipmentCode: { type: string }
+        name: { type: string }
+        categoryId: { $ref: '#/components/schemas/UUID' }
+        type: { type: string }
+        manufacturer: { type: [string, 'null'] }
+        make: { type: [string, 'null'] }
+        model: { type: [string, 'null'] }
+        serialNumber: { type: [string, 'null'], description: "May be redacted by field-level permission." }
+        assetTag: { type: [string, 'null'], description: "May be redacted by field-level permission." }
+        ownershipType: { $ref: '#/components/schemas/OwnershipType' }
+        capacity: { oneOf: [{ type: object, required: [value, unit], properties: { value: { type: number, minimum: 0 }, unit: { type: string } } }, { type: 'null' }] }
+        specifications: { type: object, additionalProperties: { type: [string, number, boolean, 'null'] } }
+        acquiredOn: { oneOf: [{ $ref: '#/components/schemas/Date' }, { type: 'null' }] }
+        currentStatus: { $ref: '#/components/schemas/EquipmentStatus' }
+        currentLocation: { $ref: '#/components/schemas/LocationRef' }
+        currentProjectId: { oneOf: [{ $ref: '#/components/schemas/UUID' }, { type: 'null' }] }
+        currentSiteId: { oneOf: [{ $ref: '#/components/schemas/UUID' }, { type: 'null' }] }
+        latestVerifiedHours: { type: [number, 'null'], minimum: 0 }
+        lastMaintenanceAt: { oneOf: [{ $ref: '#/components/schemas/Timestamp' }, { type: 'null' }] }
+        lastMaintenanceHours: { type: [number, 'null'], minimum: 0 }
+        nextMaintenanceThreshold: { type: [number, 'null'], minimum: 0 }
+        maintenanceIntervalHours: { type: number, exclusiveMinimum: 0, default: 250 }
+        responsibleDepartment: { type: [string, 'null'] }
+        remarks: { type: [string, 'null'] }
+        createdAt: { $ref: '#/components/schemas/Timestamp' }
+        updatedAt: { $ref: '#/components/schemas/Timestamp' }
+      additionalProperties: false
+    Category:
+      type: object
+      required: [id, name, code, active]
+      properties: { id: { $ref: '#/components/schemas/UUID' }, name: { type: string }, code: { type: string }, description: { type: [string, 'null'] }, active: { type: boolean } }
+    CategoryInput: { type: object, required: [name, code], properties: { name: { type: string }, code: { type: string }, description: { type: [string, 'null'] } }, additionalProperties: false }
+    CategoryResponse: { type: object, required: [data, meta], properties: { data: { $ref: '#/components/schemas/Category' }, meta: { $ref: '#/components/schemas/EnvelopeMeta' } } }
+    PagedCategoryResponse: { type: object, required: [data, meta], properties: { data: { type: array, items: { $ref: '#/components/schemas/Category' } }, meta: { $ref: '#/components/schemas/PageMeta' } } }
+    EquipmentCreate:
+      type: object
+      required: [equipmentCode, name, categoryId, type, ownershipType]
+      properties: { equipmentCode: { type: string }, name: { type: string }, categoryId: { $ref: '#/components/schemas/UUID' }, type: { type: string }, manufacturer: { type: [string, 'null'] }, make: { type: [string, 'null'] }, model: { type: [string, 'null'] }, serialNumber: { type: [string, 'null'] }, assetTag: { type: [string, 'null'] }, ownershipType: { $ref: '#/components/schemas/OwnershipType' }, capacity: { type: [object, 'null'] }, specifications: { type: object, additionalProperties: true }, acquiredOn: { oneOf: [{ $ref: '#/components/schemas/Date' }, { type: 'null' }] }, responsibleDepartment: { type: [string, 'null'] }, remarks: { type: [string, 'null'] } }
+      additionalProperties: false
+    EquipmentPatch:
+      type: object
+      properties: { name: { type: string }, categoryId: { $ref: '#/components/schemas/UUID' }, type: { type: string }, manufacturer: { type: [string, 'null'] }, make: { type: [string, 'null'] }, model: { type: [string, 'null'] }, ownershipType: { $ref: '#/components/schemas/OwnershipType' }, capacity: { type: [object, 'null'] }, specifications: { type: object, additionalProperties: true }, responsibleDepartment: { type: [string, 'null'] }, remarks: { type: [string, 'null'] } }
+      additionalProperties: false
+    EquipmentResponse: { type: object, required: [data, meta], properties: { data: { $ref: '#/components/schemas/Equipment' }, meta: { $ref: '#/components/schemas/EnvelopeMeta' } } }
+    PagedEquipmentResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/Equipment' } }
+        meta: { $ref: '#/components/schemas/PageMeta' }
+      example:
+        data: [{ id: 2fe7b545-0e45-4d40-bdc1-78ff72fa6c10, equipmentCode: EQ-001, name: Crawler Crane CC-01, categoryId: 9f719f93-4c6c-4ab7-aef5-cd5d6bad01a0, type: CRAWLER_CRANE, manufacturer: Liebherr, make: Liebherr, model: LTR 1100, serialNumber: null, assetTag: null, ownershipType: OWNED, capacity: { value: 100, unit: TONNE }, specifications: { boomLengthM: 52 }, acquiredOn: '2021-04-12', currentStatus: IN_USE, currentLocation: { kind: SITE, projectId: 2a47ee69-7c11-4fda-bdc7-d83c305a1520, siteId: 07cd7051-801a-4733-947e-72bf846ae4fb, label: North Site }, currentProjectId: 2a47ee69-7c11-4fda-bdc7-d83c305a1520, currentSiteId: 07cd7051-801a-4733-947e-72bf846ae4fb, latestVerifiedHours: 1847, lastMaintenanceAt: '2026-08-15T09:30:00Z', lastMaintenanceHours: 1650, nextMaintenanceThreshold: 1900, maintenanceIntervalHours: 250, responsibleDepartment: Plant, remarks: null, createdAt: '2026-03-01T10:00:00Z', updatedAt: '2026-10-11T08:30:00Z' }]
+        meta: { requestId: req_01JEXAMPLE, page: 1, pageSize: 25, total: 1, totalPages: 1 }
+    Project:
+      type: object
+      required: [id, code, name, description, location, startDate, expectedEndDate, managerIds, status, remarks, createdAt, updatedAt]
+      properties:
+        id: { $ref: '#/components/schemas/UUID' }
+        code: { type: string }
+        name: { type: string }
+        description: { type: [string, 'null'] }
+        location: { type: [string, 'null'] }
+        startDate: { oneOf: [{ $ref: '#/components/schemas/Date' }, { type: 'null' }] }
+        expectedEndDate: { oneOf: [{ $ref: '#/components/schemas/Date' }, { type: 'null' }] }
+        managerIds: { type: array, items: { $ref: '#/components/schemas/UUID' } }
+        status: { $ref: '#/components/schemas/ProjectStatus' }
+        remarks: { type: [string, 'null'] }
+        createdAt: { $ref: '#/components/schemas/Timestamp' }
+        updatedAt: { $ref: '#/components/schemas/Timestamp' }
+    ProjectInput:
+      type: object
+      required: [code, name, status]
+      properties:
+        code: { type: string }
+        name: { type: string }
+        description: { type: [string, 'null'] }
+        location: { type: [string, 'null'] }
+        startDate: { oneOf: [{ $ref: '#/components/schemas/Date' }, { type: 'null' }] }
+        expectedEndDate: { oneOf: [{ $ref: '#/components/schemas/Date' }, { type: 'null' }] }
+        managerIds: { type: array, items: { $ref: '#/components/schemas/UUID' } }
+        status: { $ref: '#/components/schemas/ProjectStatus' }
+        remarks: { type: [string, 'null'] }
+      additionalProperties: false
+    ProjectPatch:
+      type: object
+      properties:
+        code: { type: string }
+        name: { type: string }
+        description: { type: [string, 'null'] }
+        location: { type: [string, 'null'] }
+        startDate: { oneOf: [{ $ref: '#/components/schemas/Date' }, { type: 'null' }] }
+        expectedEndDate: { oneOf: [{ $ref: '#/components/schemas/Date' }, { type: 'null' }] }
+        managerIds: { type: array, items: { $ref: '#/components/schemas/UUID' } }
+        status: { $ref: '#/components/schemas/ProjectStatus' }
+        remarks: { type: [string, 'null'] }
+      additionalProperties: false
+    ProjectResponse: { type: object, required: [data, meta], properties: { data: { $ref: '#/components/schemas/Project' }, meta: { $ref: '#/components/schemas/EnvelopeMeta' } } }
+    PagedProjectResponse: { type: object, required: [data, meta], properties: { data: { type: array, items: { $ref: '#/components/schemas/Project' } }, meta: { $ref: '#/components/schemas/PageMeta' } } }
+    Site:
+      type: object
+      required: [id, projectId, code, name, location, supervisorIds, status, createdAt, updatedAt]
+      properties: { id: { $ref: '#/components/schemas/UUID' }, projectId: { $ref: '#/components/schemas/UUID' }, code: { type: string }, name: { type: string }, location: { type: [string, 'null'] }, supervisorIds: { type: array, items: { $ref: '#/components/schemas/UUID' } }, status: { $ref: '#/components/schemas/SiteStatus' }, createdAt: { $ref: '#/components/schemas/Timestamp' }, updatedAt: { $ref: '#/components/schemas/Timestamp' } }
+    SiteCreate: { type: object, required: [code, name], properties: { code: { type: string }, name: { type: string }, location: { type: [string, 'null'] }, supervisorIds: { type: array, items: { $ref: '#/components/schemas/UUID' } }, status: { $ref: '#/components/schemas/SiteStatus' } }, additionalProperties: false }
+    SitePatch: { type: object, properties: { code: { type: string }, name: { type: string }, location: { type: [string, 'null'] }, supervisorIds: { type: array, items: { $ref: '#/components/schemas/UUID' } }, status: { $ref: '#/components/schemas/SiteStatus' } }, additionalProperties: false }
+    SiteResponse: { type: object, required: [data, meta], properties: { data: { $ref: '#/components/schemas/Site' }, meta: { $ref: '#/components/schemas/EnvelopeMeta' } } }
+    PagedSiteResponse: { type: object, required: [data, meta], properties: { data: { type: array, items: { $ref: '#/components/schemas/Site' } }, meta: { $ref: '#/components/schemas/PageMeta' } } }
+    Requirement:
+      type: object
+      required: [id, projectId, siteId, categoryId, equipmentType, specifications, quantity, requiredFrom, requiredThrough, expectedDurationDays, priority, requestedById, justification, status, availableQuantity, shortfallQuantity, createdAt, updatedAt]
+      properties: { id: { $ref: '#/components/schemas/UUID' }, projectId: { $ref: '#/components/schemas/UUID' }, siteId: { oneOf: [{ $ref: '#/components/schemas/UUID' }, { type: 'null' }] }, categoryId: { oneOf: [{ $ref: '#/components/schemas/UUID' }, { type: 'null' }] }, equipmentType: { type: string }, specifications: { type: object, additionalProperties: true }, quantity: { type: integer, minimum: 1 }, requiredFrom: { $ref: '#/components/schemas/Date' }, requiredThrough: { oneOf: [{ $ref: '#/components/schemas/Date' }, { type: 'null' }] }, expectedDurationDays: { type: [integer, 'null'], minimum: 1 }, priority: { $ref: '#/components/schemas/Priority' }, requestedById: { $ref: '#/components/schemas/UUID' }, justification: { type: string }, status: { $ref: '#/components/schemas/RequirementStatus' }, availableQuantity: { type: [integer, 'null'], minimum: 0 }, shortfallQuantity: { type: [integer, 'null'], minimum: 0 }, createdAt: { $ref: '#/components/schemas/Timestamp' }, updatedAt: { $ref: '#/components/schemas/Timestamp' } }
+    RequirementCreate: { type: object, required: [projectId, equipmentType, quantity, requiredFrom, priority, justification], properties: { projectId: { $ref: '#/components/schemas/UUID' }, siteId: { oneOf: [{ $ref: '#/components/schemas/UUID' }, { type: 'null' }] }, categoryId: { oneOf: [{ $ref: '#/components/schemas/UUID' }, { type: 'null' }] }, equipmentType: { type: string }, specifications: { type: object, additionalProperties: true }, quantity: { type: integer, minimum: 1 }, requiredFrom: { $ref: '#/components/schemas/Date' }, requiredThrough: { oneOf: [{ $ref: '#/components/schemas/Date' }, { type: 'null' }] }, expectedDurationDays: { type: [integer, 'null'], minimum: 1 }, priority: { $ref: '#/components/schemas/Priority' }, justification: { type: string } }, additionalProperties: false }
+    RequirementPatch: { type: object, properties: { siteId: { oneOf: [{ $ref: '#/components/schemas/UUID' }, { type: 'null' }] }, categoryId: { oneOf: [{ $ref: '#/components/schemas/UUID' }, { type: 'null' }] }, equipmentType: { type: string }, specifications: { type: object, additionalProperties: true }, quantity: { type: integer, minimum: 1 }, requiredFrom: { $ref: '#/components/schemas/Date' }, requiredThrough: { oneOf: [{ $ref: '#/components/schemas/Date' }, { type: 'null' }] }, expectedDurationDays: { type: [integer, 'null'], minimum: 1 }, priority: { $ref: '#/components/schemas/Priority' }, justification: { type: string } }, additionalProperties: false }
+    RequirementResponse: { type: object, required: [data, meta], properties: { data: { $ref: '#/components/schemas/Requirement' }, meta: { $ref: '#/components/schemas/EnvelopeMeta' } } }
+    RequirementDetail:
+      allOf:
+        - { $ref: '#/components/schemas/Requirement' }
+        - type: object
+          required: [availability, allocations]
+          properties:
+            availability:
+              type: object
+              required: [confirmedAvailability, expectedAvailability, blockingReasons, calculatedAt]
+              properties:
+                confirmedAvailability: { type: integer, minimum: 0 }
+                expectedAvailability: { type: integer, minimum: 0 }
+                blockingReasons: { type: array, items: { type: string } }
+                calculatedAt: { $ref: '#/components/schemas/Timestamp' }
+            allocations: { type: array, items: { $ref: '#/components/schemas/Allocation' } }
+    RequirementDetailResponse: { type: object, required: [data, meta], properties: { data: { $ref: '#/components/schemas/RequirementDetail' }, meta: { $ref: '#/components/schemas/EnvelopeMeta' } } }
+    PagedRequirementResponse: { type: object, required: [data, meta], properties: { data: { type: array, items: { $ref: '#/components/schemas/Requirement' } }, meta: { $ref: '#/components/schemas/PageMeta' } } }
+    AvailabilityResponse:
+      type: object
+      required: [data, meta]
+      properties: { data: { type: object, required: [requirementId, confirmedAvailability, expectedAvailability, blockingReasons, commitments, calculatedAt], properties: { requirementId: { $ref: '#/components/schemas/UUID' }, confirmedAvailability: { type: integer, minimum: 0 }, expectedAvailability: { type: integer, minimum: 0 }, blockingReasons: { type: array, items: { type: string } }, commitments: { type: array, items: { $ref: '#/components/schemas/Allocation' } }, calculatedAt: { $ref: '#/components/schemas/Timestamp' } } }, meta: { $ref: '#/components/schemas/EnvelopeMeta' } }
+    EquipmentAvailabilityResponse: { type: object, required: [data, meta], properties: { data: { type: object, required: [eligible, confirmedAvailability, expectedAvailability, blockingReasons, commitments], properties: { eligible: { type: boolean }, confirmedAvailability: { type: boolean }, expectedAvailability: { type: boolean }, blockingReasons: { type: array, items: { type: string } }, commitments: { type: array, items: { $ref: '#/components/schemas/Allocation' } } } }, meta: { $ref: '#/components/schemas/EnvelopeMeta' } } }
+    Allocation:
+      type: object
+      required: [id, equipmentId, requirementId, projectId, siteId, requestedById, approvedById, responsibleUserIds, allocationDate, plannedDeploymentDate, expectedReleaseDate, actualReleaseDate, status, reason, remarks, createdAt, updatedAt]
+      properties: { id: { $ref: '#/components/schemas/UUID' }, equipmentId: { $ref: '#/components/schemas/UUID' }, requirementId: { oneOf: [{ $ref: '#/components/schemas/UUID' }, { type: 'null' }] }, projectId: { $ref: '#/components/schemas/UUID' }, siteId: { oneOf: [{ $ref: '#/components/schemas/UUID' }, { type: 'null' }] }, requestedById: { $ref: '#/components/schemas/UUID' }, approvedById: { oneOf: [{ $ref: '#/components/schemas/UUID' }, { type: 'null' }] }, responsibleUserIds: { type: array, items: { $ref: '#/components/schemas/UUID' } }, allocationDate: { oneOf: [{ $ref: '#/components/schemas/Date' }, { type: 'null' }] }, plannedDeploymentDate: { allOf: [{ $ref: '#/components/schemas/Date' }], description: 'Inclusive first service date.' }, expectedReleaseDate: { oneOf: [{ $ref: '#/components/schemas/Date' }, { type: 'null' }], description: 'Inclusive final service date; null means open-ended.' }, actualReleaseDate: { oneOf: [{ $ref: '#/components/schemas/Date' }, { type: 'null' }] }, status: { $ref: '#/components/schemas/AllocationStatus' }, reason: { type: string }, remarks: { type: [string, 'null'] }, createdAt: { $ref: '#/components/schemas/Timestamp' }, updatedAt: { $ref: '#/components/schemas/Timestamp' } }
+    AllocationCreate: { type: object, required: [equipmentId, projectId, plannedDeploymentDate, responsibleUserIds, reason], properties: { equipmentId: { $ref: '#/components/schemas/UUID' }, requirementId: { oneOf: [{ $ref: '#/components/schemas/UUID' }, { type: 'null' }] }, projectId: { $ref: '#/components/schemas/UUID' }, siteId: { oneOf: [{ $ref: '#/components/schemas/UUID' }, { type: 'null' }] }, plannedDeploymentDate: { $ref: '#/components/schemas/Date' }, expectedReleaseDate: { oneOf: [{ $ref: '#/components/schemas/Date' }, { type: 'null' }] }, responsibleUserIds: { type: array, items: { $ref: '#/components/schemas/UUID' } }, reason: { type: string }, remarks: { type: [string, 'null'] } }, additionalProperties: false }
+    AllocationDraftPatch: { type: object, minProperties: 1, properties: { equipmentId: { $ref: '#/components/schemas/UUID' }, requirementId: { oneOf: [{ $ref: '#/components/schemas/UUID' }, { type: 'null' }] }, projectId: { $ref: '#/components/schemas/UUID' }, siteId: { oneOf: [{ $ref: '#/components/schemas/UUID' }, { type: 'null' }] }, plannedDeploymentDate: { $ref: '#/components/schemas/Date' }, expectedReleaseDate: { oneOf: [{ $ref: '#/components/schemas/Date' }, { type: 'null' }] }, responsibleUserIds: { type: array, items: { $ref: '#/components/schemas/UUID' } }, reason: { type: string }, remarks: { type: [string, 'null'] } }, additionalProperties: false }
+    AllocationReview: { type: object, required: [decision, reason, expectedVersion], properties: { decision: { type: string, enum: [APPROVE, REJECT] }, reason: { type: string }, expectedVersion: { type: integer, minimum: 1 } }, additionalProperties: false }
+    AllocationResponse: { type: object, required: [data, meta], properties: { data: { $ref: '#/components/schemas/Allocation' }, meta: { $ref: '#/components/schemas/EnvelopeMeta' } } }
+    PagedAllocationResponse: { type: object, required: [data, meta], properties: { data: { type: array, items: { $ref: '#/components/schemas/Allocation' } }, meta: { $ref: '#/components/schemas/PageMeta' } } }
+    Movement:
+      type: object
+      required: [id, equipmentId, from, to, requestedAt, movementAt, reason, requestedById, approvedById, dispatchedAt, receivedAt, status, notes, createdAt]
+      properties: { id: { $ref: '#/components/schemas/UUID' }, equipmentId: { $ref: '#/components/schemas/UUID' }, from: { $ref: '#/components/schemas/LocationRef' }, to: { $ref: '#/components/schemas/LocationRef' }, requestedAt: { $ref: '#/components/schemas/Timestamp' }, movementAt: { oneOf: [{ $ref: '#/components/schemas/Timestamp' }, { type: 'null' }] }, reason: { type: string }, requestedById: { $ref: '#/components/schemas/UUID' }, approvedById: { oneOf: [{ $ref: '#/components/schemas/UUID' }, { type: 'null' }] }, dispatchedAt: { oneOf: [{ $ref: '#/components/schemas/Timestamp' }, { type: 'null' }] }, receivedAt: { oneOf: [{ $ref: '#/components/schemas/Timestamp' }, { type: 'null' }] }, status: { $ref: '#/components/schemas/MovementStatus' }, notes: { type: [string, 'null'] }, createdAt: { $ref: '#/components/schemas/Timestamp' } }
+    MovementCreate: { type: object, required: [equipmentId, from, to, reason], properties: { equipmentId: { $ref: '#/components/schemas/UUID' }, from: { $ref: '#/components/schemas/LocationRef' }, to: { $ref: '#/components/schemas/LocationRef' }, movementAt: { oneOf: [{ $ref: '#/components/schemas/Timestamp' }, { type: 'null' }] }, reason: { type: string }, notes: { type: [string, 'null'] } }, additionalProperties: false }
+    MovementResponse: { type: object, required: [data, meta], properties: { data: { $ref: '#/components/schemas/Movement' }, meta: { $ref: '#/components/schemas/EnvelopeMeta' } } }
+    PagedMovementResponse: { type: object, required: [data, meta], properties: { data: { type: array, items: { $ref: '#/components/schemas/Movement' } }, meta: { $ref: '#/components/schemas/PageMeta' } } }
+    HourReading:
+      type: object
+      required: [id, equipmentId, readAt, previousAcceptedHours, submittedHours, deltaHours, projectId, siteId, submittedById, verifiedById, status, source, remarks, supersedesReadingId, correctionReason, createdAt]
+      properties: { id: { $ref: '#/components/schemas/UUID' }, equipmentId: { $ref: '#/components/schemas/UUID' }, readAt: { $ref: '#/components/schemas/Timestamp' }, previousAcceptedHours: { type: [number, 'null'], minimum: 0 }, submittedHours: { type: number, minimum: 0 }, deltaHours: { type: [number, 'null'], minimum: 0 }, projectId: { oneOf: [{ $ref: '#/components/schemas/UUID' }, { type: 'null' }] }, siteId: { oneOf: [{ $ref: '#/components/schemas/UUID' }, { type: 'null' }] }, submittedById: { $ref: '#/components/schemas/UUID' }, verifiedById: { oneOf: [{ $ref: '#/components/schemas/UUID' }, { type: 'null' }] }, status: { $ref: '#/components/schemas/ReadingStatus' }, source: { $ref: '#/components/schemas/ReadingSource' }, remarks: { type: [string, 'null'] }, supersedesReadingId: { oneOf: [{ $ref: '#/components/schemas/UUID' }, { type: 'null' }] }, correctionReason: { type: [string, 'null'] }, createdAt: { $ref: '#/components/schemas/Timestamp' } }
+    HourReadingCreate: { type: object, required: [readAt, submittedHours, source, idempotencyKey], properties: { readAt: { $ref: '#/components/schemas/Timestamp' }, submittedHours: { type: number, minimum: 0 }, projectId: { oneOf: [{ $ref: '#/components/schemas/UUID' }, { type: 'null' }] }, siteId: { oneOf: [{ $ref: '#/components/schemas/UUID' }, { type: 'null' }] }, source: { $ref: '#/components/schemas/ReadingSource' }, remarks: { type: [string, 'null'] }, idempotencyKey: { type: string, minLength: 1 } }, additionalProperties: false }
+    HourReadingResponse: { type: object, required: [data, meta], properties: { data: { $ref: '#/components/schemas/HourReading' }, meta: { $ref: '#/components/schemas/EnvelopeMeta' } } }
+    PagedHourReadingResponse: { type: object, required: [data, meta], properties: { data: { type: array, items: { $ref: '#/components/schemas/HourReading' } }, meta: { $ref: '#/components/schemas/PageMeta' } } }
+    MaintenanceSummary:
+      type: object
+      description: 'Cycle uses verified operating-hour readings only; default interval is 250 hours. Upcoming threshold defaults to 50 remaining hours and is configurable; due at zero, overdue below zero. Due/overdue alone does not hold equipment. Open maintenance, repair, or safety hold blocks allocation until verified clearance.'
+      required: [currentVerifiedHours, lastMaintenanceHours, intervalHours, hoursSinceMaintenance, hoursUntilNextMaintenance, nextThreshold, alertLevel, maintenanceInProgress]
+      properties: { currentVerifiedHours: { type: [number, 'null'] }, lastMaintenanceHours: { type: [number, 'null'] }, intervalHours: { type: number, default: 250 }, hoursSinceMaintenance: { type: [number, 'null'] }, hoursUntilNextMaintenance: { type: [number, 'null'] }, nextThreshold: { type: [number, 'null'] }, alertLevel: { oneOf: [{ $ref: '#/components/schemas/MaintenanceAlertLevel' }, { type: 'null' }] }, maintenanceInProgress: { type: boolean } }
+    WorkOrder:
+      type: object
+      description: "`technician` is descriptive text, not a user-account assignment. `maintenanceHours` is set at completion and must equal the latest verified operating-hours reading at completion validation."
+      required: [id, equipmentId, type, reason, status, createdById, scheduledAt, startedAt, completedAt, maintenanceHours, workPerformed, parts, technician, downtimeHours, nextMaintenanceThreshold, safetyHold, verifiedById, verifiedAt, remarks, createdAt, updatedAt]
+      properties: { id: { $ref: '#/components/schemas/UUID' }, equipmentId: { $ref: '#/components/schemas/UUID' }, type: { $ref: '#/components/schemas/MaintenanceType' }, reason: { type: string }, status: { $ref: '#/components/schemas/WorkOrderStatus' }, createdById: { $ref: '#/components/schemas/UUID' }, scheduledAt: { oneOf: [{ $ref: '#/components/schemas/Timestamp' }, { type: 'null' }] }, startedAt: { oneOf: [{ $ref: '#/components/schemas/Timestamp' }, { type: 'null' }] }, completedAt: { oneOf: [{ $ref: '#/components/schemas/Timestamp' }, { type: 'null' }] }, maintenanceHours: { type: [number, 'null'], minimum: 0, description: "At completion, must equal the latest verified operating-hours reading; an existing verified reading is required." }, workPerformed: { type: [string, 'null'] }, parts: { type: array, items: { type: object, required: [name, quantity, unit], properties: { name: { type: string }, quantity: { type: number, minimum: 0 }, unit: { type: [string, 'null'] } } } }, technician: { type: [string, 'null'], description: "Descriptive technician text; not a user-account assignment." }, downtimeHours: { type: [number, 'null'], minimum: 0 }, nextMaintenanceThreshold: { type: [number, 'null'], minimum: 0 }, safetyHold: { type: boolean }, verifiedById: { oneOf: [{ $ref: '#/components/schemas/UUID' }, { type: 'null' }] }, verifiedAt: { oneOf: [{ $ref: '#/components/schemas/Timestamp' }, { type: 'null' }] }, remarks: { type: [string, 'null'] }, createdAt: { $ref: '#/components/schemas/Timestamp' }, updatedAt: { $ref: '#/components/schemas/Timestamp' } }
+    WorkOrderCreate: { type: object, description: "Creates an OPEN work order when scheduledAt is absent, or SCHEDULED when scheduledAt is present. This endpoint does not create DRAFT work orders.", required: [equipmentId, type, reason], properties: { equipmentId: { $ref: '#/components/schemas/UUID' }, type: { $ref: '#/components/schemas/MaintenanceType' }, reason: { type: string }, scheduledAt: { oneOf: [{ $ref: '#/components/schemas/Timestamp' }, { type: 'null' }] }, safetyHold: { type: boolean, default: false }, remarks: { type: [string, 'null'] } }, additionalProperties: false }
+    WorkOrderPatch: { type: object, properties: { scheduledAt: { oneOf: [{ $ref: '#/components/schemas/Timestamp' }, { type: 'null' }] }, reason: { type: string }, remarks: { type: [string, 'null'] } }, additionalProperties: false }
+    WorkOrderCompletion:
+      type: object
+      required: [maintenanceHours, workPerformed]
+      properties:
+        completedAt: { $ref: '#/components/schemas/Timestamp' }
+        maintenanceHours: { type: number, minimum: 0, description: "Must exactly match an existing latest verified operating-hours reading at completion validation." }
+        workPerformed: { type: string }
+        parts: { type: array, items: { type: object, required: [name, quantity], properties: { name: { type: string }, quantity: { type: number, minimum: 0 }, unit: { type: [string, 'null'] } } } }
+        technician: { type: [string, 'null'], description: "Descriptive technician text; not a user-account assignment." }
+        downtimeHours: { type: [number, 'null'], minimum: 0 }
+        nextMaintenanceThreshold: { type: [number, 'null'], minimum: 0 }
+        remarks: { type: [string, 'null'] }
+      additionalProperties: false
+    WorkOrderVerificationRequest:
+      oneOf:
+        - type: object
+          required: [decision]
+          properties:
+            decision: { type: string, const: VERIFY }
+            reason: { type: [string, 'null'] }
+          additionalProperties: false
+        - type: object
+          required: [decision, reason]
+          properties:
+            decision: { type: string, const: REJECT }
+            reason: { type: string, minLength: 1, maxLength: 4000, description: "Required non-empty reason; recorded in the work order's remarks and audit event." }
+          additionalProperties: false
+    WorkOrderResponse: { type: object, required: [data, meta], properties: { data: { $ref: '#/components/schemas/WorkOrder' }, meta: { $ref: '#/components/schemas/EnvelopeMeta' } } }
+    WorkOrderTask:
+      type: object
+      required: [id, description, status, finding]
+      properties:
+        id: { $ref: '#/components/schemas/UUID' }
+        description: { type: string }
+        status: { $ref: '#/components/schemas/WorkOrderTaskStatus' }
+        finding: { type: [string, 'null'] }
+    WorkOrderTaskCreate: { type: object, required: [description], properties: { description: { type: string, minLength: 1, maxLength: 2000 }, status: { $ref: '#/components/schemas/WorkOrderTaskStatus' } }, additionalProperties: false }
+    WorkOrderTaskPatch: { type: object, minProperties: 1, properties: { description: { type: string, minLength: 1, maxLength: 2000 }, status: { $ref: '#/components/schemas/WorkOrderTaskStatus' }, finding: { type: [string, 'null'], maxLength: 4000 } }, additionalProperties: false }
+    WorkOrderTaskResponse: { type: object, required: [data, meta], properties: { data: { $ref: '#/components/schemas/WorkOrderTask' }, meta: { $ref: '#/components/schemas/EnvelopeMeta' } } }
+    WorkOrderDetail:
+      allOf:
+        - { $ref: '#/components/schemas/WorkOrder' }
+        - type: object
+          required: [tasks, hourReadings, attachments]
+          properties:
+            tasks: { type: array, items: { $ref: '#/components/schemas/WorkOrderTask' } }
+            hourReadings: { type: array, items: { $ref: '#/components/schemas/HourReading' } }
+            attachments: { type: array, items: { $ref: '#/components/schemas/Attachment' } }
+    WorkOrderDetailResponse: { type: object, required: [data, meta], properties: { data: { $ref: '#/components/schemas/WorkOrderDetail' }, meta: { $ref: '#/components/schemas/EnvelopeMeta' } } }
+    PagedWorkOrderResponse: { type: object, required: [data, meta], properties: { data: { type: array, items: { $ref: '#/components/schemas/WorkOrder' } }, meta: { $ref: '#/components/schemas/PageMeta' } } }
+    EquipmentMaintenanceResponse: { type: object, required: [data, meta], properties: { data: { type: object, required: [items, maintenanceSummary], properties: { items: { type: array, items: { $ref: '#/components/schemas/WorkOrder' } }, maintenanceSummary: { $ref: '#/components/schemas/MaintenanceSummary' } } }, meta: { $ref: '#/components/schemas/PageMeta' } } }
+    MaintenanceOverviewResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: object
+          required: [counts, items]
+          properties:
+            counts: { type: object, required: [normal, upcoming, due, overdue, inProgress, completed], properties: { normal: { type: integer }, upcoming: { type: integer }, due: { type: integer }, overdue: { type: integer }, inProgress: { type: integer }, completed: { type: integer } } }
+            items: { type: array, items: { type: object, required: [equipment, maintenanceSummary, activeWorkOrder], properties: { equipment: { $ref: '#/components/schemas/Equipment' }, maintenanceSummary: { $ref: '#/components/schemas/MaintenanceSummary' }, activeWorkOrder: { oneOf: [{ $ref: '#/components/schemas/WorkOrder' }, { type: 'null' }] } } } }
+        meta: { $ref: '#/components/schemas/EnvelopeMeta' }
+    Breakdown:
+      type: object
+      required: [id, equipmentId, reportedById, reportedAt, projectId, siteId, description, severity, reportedHours, safetyImplications, immediateAction, status, workOrderId, returnedToServiceAt, createdAt, updatedAt]
+      properties:
+        id: { $ref: '#/components/schemas/UUID' }
+        equipmentId: { $ref: '#/components/schemas/UUID' }
+        reportedById: { $ref: '#/components/schemas/UUID' }
+        reportedAt: { $ref: '#/components/schemas/Timestamp' }
+        projectId: { oneOf: [{ $ref: '#/components/schemas/UUID' }, { type: 'null' }] }
+        siteId: { oneOf: [{ $ref: '#/components/schemas/UUID' }, { type: 'null' }] }
+        description: { type: string }
+        severity: { $ref: '#/components/schemas/Severity' }
+        reportedHours: { type: [number, 'null'], minimum: 0 }
+        safetyImplications: { type: [string, 'null'] }
+        immediateAction: { type: [string, 'null'] }
+        status: { $ref: '#/components/schemas/RepairStatus' }
+        workOrderId: { oneOf: [{ $ref: '#/components/schemas/UUID' }, { type: 'null' }] }
+        returnedToServiceAt: { oneOf: [{ $ref: '#/components/schemas/Timestamp' }, { type: 'null' }] }
+        createdAt: { $ref: '#/components/schemas/Timestamp' }
+        updatedAt: { $ref: '#/components/schemas/Timestamp' }
+    BreakdownCreate:
+      type: object
+      required: [equipmentId, description, severity]
+      properties:
+        equipmentId: { $ref: '#/components/schemas/UUID' }
+        reportedAt: { $ref: '#/components/schemas/Timestamp' }
+        projectId: { oneOf: [{ $ref: '#/components/schemas/UUID' }, { type: 'null' }] }
+        siteId: { oneOf: [{ $ref: '#/components/schemas/UUID' }, { type: 'null' }] }
+        description: { type: string }
+        severity: { $ref: '#/components/schemas/Severity' }
+        reportedHours: { type: [number, 'null'], minimum: 0 }
+        safetyImplications: { type: [string, 'null'] }
+        immediateAction: { type: [string, 'null'] }
+      additionalProperties: false
+    BreakdownResponse: { type: object, required: [data, meta], properties: { data: { $ref: '#/components/schemas/Breakdown' }, meta: { $ref: '#/components/schemas/EnvelopeMeta' } } }
+    PagedBreakdownResponse: { type: object, required: [data, meta], properties: { data: { type: array, items: { $ref: '#/components/schemas/Breakdown' } }, meta: { $ref: '#/components/schemas/PageMeta' } } }
+    Notification:
+      type: object
+      required: [id, recipientId, kind, severity, title, message, resourceType, resourceId, relevantAt, suggestedAction, status, createdAt, readAt]
+      properties: { id: { $ref: '#/components/schemas/UUID' }, recipientId: { $ref: '#/components/schemas/UUID' }, kind: { type: string }, severity: { $ref: '#/components/schemas/Severity' }, title: { type: string }, message: { type: string }, resourceType: { type: string }, resourceId: { $ref: '#/components/schemas/UUID' }, relevantAt: { oneOf: [{ $ref: '#/components/schemas/Timestamp' }, { type: 'null' }] }, suggestedAction: { type: [string, 'null'] }, status: { $ref: '#/components/schemas/NotificationStatus' }, createdAt: { $ref: '#/components/schemas/Timestamp' }, readAt: { oneOf: [{ $ref: '#/components/schemas/Timestamp' }, { type: 'null' }] } }
+    NotificationResponse: { type: object, required: [data, meta], properties: { data: { $ref: '#/components/schemas/Notification' }, meta: { $ref: '#/components/schemas/EnvelopeMeta' } } }
+    PagedNotificationResponse: { type: object, required: [data, meta], properties: { data: { type: array, items: { $ref: '#/components/schemas/Notification' } }, meta: { $ref: '#/components/schemas/PageMeta' } } }
+    NotificationCountResponse: { type: object, required: [data, meta], properties: { data: { type: object, required: [unreadCount], properties: { unreadCount: { type: integer, minimum: 0 } } }, meta: { $ref: '#/components/schemas/EnvelopeMeta' } } }
+    UpdatedCountResponse: { type: object, required: [data, meta], properties: { data: { type: object, required: [updatedCount], properties: { updatedCount: { type: integer, minimum: 0 } } }, meta: { $ref: '#/components/schemas/EnvelopeMeta' } } }
+    AvailabilityAnalyticsResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: object
+          required: [period, totalEquipment, availableCount, committedCount, unavailableCount, calculatedAt]
+          properties:
+            period: { type: object, required: [from, through], properties: { from: { $ref: '#/components/schemas/Date' }, through: { $ref: '#/components/schemas/Date' } } }
+            totalEquipment: { type: integer, minimum: 0 }
+            availableCount: { type: integer, minimum: 0 }
+            committedCount: { type: integer, minimum: 0 }
+            unavailableCount: { type: integer, minimum: 0 }
+            calculatedAt: { $ref: '#/components/schemas/Timestamp' }
+        meta: { $ref: '#/components/schemas/EnvelopeMeta' }
+    DemandAnalyticsResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: object
+          required: [requirements, confirmedSupply, expectedSupply, shortfalls]
+          properties:
+            requirements: { type: integer, minimum: 0 }
+            confirmedSupply: { type: integer, minimum: 0 }
+            expectedSupply: { type: integer, minimum: 0 }
+            shortfalls:
+              type: array
+              items:
+                type: object
+                required: [requirementId, projectId, equipmentType, requiredQuantity, confirmedQuantity, expectedQuantity, shortfallQuantity]
+                properties:
+                  requirementId: { $ref: '#/components/schemas/UUID' }
+                  projectId: { $ref: '#/components/schemas/UUID' }
+                  equipmentType: { type: string }
+                  requiredQuantity: { type: integer, minimum: 0 }
+                  confirmedQuantity: { type: integer, minimum: 0 }
+                  expectedQuantity: { type: integer, minimum: 0 }
+                  shortfallQuantity: { type: integer, minimum: 0 }
+        meta: { $ref: '#/components/schemas/EnvelopeMeta' }
+    MeterEvent:
+      type: object
+      required: [id, equipmentId, kind, occurredAt, oldMeterValue, newMeterValue, reason, evidenceAttachmentIds, recordedById, createdAt]
+      properties:
+        id: { $ref: '#/components/schemas/UUID' }
+        equipmentId: { $ref: '#/components/schemas/UUID' }
+        kind: { type: string, enum: [RESET, REPLACEMENT] }
+        occurredAt: { $ref: '#/components/schemas/Timestamp' }
+        oldMeterValue: { type: number, minimum: 0 }
+        newMeterValue: { type: number, minimum: 0 }
+        reason: { type: string }
+        evidenceAttachmentIds: { type: array, items: { $ref: '#/components/schemas/UUID' } }
+        recordedById: { $ref: '#/components/schemas/UUID' }
+        createdAt: { $ref: '#/components/schemas/Timestamp' }
+    MeterEventResponse: { type: object, required: [data, meta], properties: { data: { $ref: '#/components/schemas/MeterEvent' }, meta: { $ref: '#/components/schemas/EnvelopeMeta' } } }
+    MaintenanceScheduleResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: object
+          required: [equipmentId, intervalHours, alertBands, effectiveFrom, nextThreshold]
+          properties:
+            equipmentId: { $ref: '#/components/schemas/UUID' }
+            intervalHours: { type: number, exclusiveMinimum: 0 }
+            alertBands: { type: object, required: [upcomingAtOrBelowHours], properties: { upcomingAtOrBelowHours: { type: number, minimum: 0 } } }
+            effectiveFrom: { $ref: '#/components/schemas/Date' }
+            nextThreshold: { type: [number, 'null'], minimum: 0 }
+        meta: { $ref: '#/components/schemas/EnvelopeMeta' }
+    AISettingsUpdate:
+      type: object
+      required: [enabled, primaryProvider, fallbackOrder, timeoutMs, maxRetries]
+      properties:
+        enabled: { type: boolean }
+        primaryProvider: { type: string, minLength: 1, description: 'Must name an enabled provider on the approved deployment allowlist.' }
+        fallbackOrder: { type: array, items: { type: string, minLength: 1 }, description: 'Ordered aliases from the approved deployment provider allowlist.' }
+        timeoutMs: { type: integer, minimum: 1 }
+        maxRetries: { type: integer, minimum: 0 }
+        circuitBreaker: { type: object, properties: { failureThreshold: { type: integer, minimum: 1 }, openSeconds: { type: integer, minimum: 1 } }, additionalProperties: false }
+        features: { type: object, additionalProperties: { type: boolean } }
+      additionalProperties: false
+    NotificationSettingsUpdate:
+      type: object
+      required: [thresholds, templates]
+      properties:
+        thresholds: { type: object, additionalProperties: { type: number, minimum: 0 } }
+        templates:
+          type: array
+          items:
+            type: object
+            required: [kind, title, body]
+            properties: { kind: { type: string }, title: { type: string }, body: { type: string } }
+            additionalProperties: false
+      additionalProperties: false
+    AISettingsResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: object
+          required: [enabled, primaryProvider, fallbackOrder, timeoutMs, maxRetries, circuitBreaker, features]
+          properties:
+            enabled: { type: boolean }
+            primaryProvider: { type: [string, 'null'] }
+            fallbackOrder: { type: array, items: { type: string } }
+            timeoutMs: { type: integer, minimum: 1 }
+            maxRetries: { type: integer, minimum: 0 }
+            circuitBreaker: { type: object, properties: { failureThreshold: { type: integer, minimum: 1 }, openSeconds: { type: integer, minimum: 1 } } }
+            features: { type: object, additionalProperties: { type: boolean } }
+        meta: { $ref: '#/components/schemas/EnvelopeMeta' }
+    NotificationSettingsResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: object
+          required: [thresholds, templates]
+          properties:
+            thresholds: { type: object, additionalProperties: { type: number, minimum: 0 } }
+            templates:
+              type: array
+              items:
+                type: object
+                required: [kind, title, body]
+                properties: { kind: { type: string }, title: { type: string }, body: { type: string } }
+        meta: { $ref: '#/components/schemas/EnvelopeMeta' }
+    UtilizationResponse: { type: object, description: 'Fleet utilization formula and status exclusions are defined in the operation description.', required: [data, meta], properties: { data: { type: object, required: [unit, period, denominatorHours, utilizationPercent, unavailableReason, underMaintenanceCount, unallocatedCount, unavailableCount, series], properties: { unit: { const: hours }, period: { type: object, properties: { from: { $ref: '#/components/schemas/Date' }, through: { $ref: '#/components/schemas/Date' } } }, denominatorHours: { type: [number, 'null'], minimum: 0 }, utilizationPercent: { type: [number, 'null'], minimum: 0, description: '100 x verified hours / scheduled serviceable hours; may exceed 100 if data or schedule is anomalous.' }, unavailableReason: { type: [string, 'null'] }, underMaintenanceCount: { type: integer, minimum: 0 }, unallocatedCount: { type: integer, minimum: 0 }, unavailableCount: { type: integer, minimum: 0 }, series: { type: array, items: { type: object, properties: { label: { type: string }, operatingHours: { type: number }, scheduledHours: { type: [number, 'null'] }, utilizationPercent: { type: [number, 'null'] } } } } } }, meta: { $ref: '#/components/schemas/EnvelopeMeta' } } }
+    IdleEquipment: { type: object, required: [equipment, idlePeriod, availabilityClass, dataFreshAt], properties: { equipment: { $ref: '#/components/schemas/Equipment' }, idlePeriod: { oneOf: [{ type: object, required: [startedAt, durationDays, verified], properties: { startedAt: { $ref: '#/components/schemas/Timestamp' }, durationDays: { type: number, minimum: 0 }, verified: { const: true }, reason: { type: [string, 'null'] } } }, { type: 'null' }] }, availabilityClass: { type: string, enum: [IDLE_UNALLOCATED, IDLE_POST_ALLOCATION, UNDER_MAINTENANCE, UNAVAILABLE, DATA_UNAVAILABLE], description: 'Under-maintenance, unavailable, and data-unavailable items have idlePeriod=null and are excluded from idle totals.' }, dataFreshAt: { $ref: '#/components/schemas/Timestamp' } } }
+    IdleAnalyticsResponse: { type: object, required: [data, meta], properties: { data: { type: object, required: [items, asOf], properties: { items: { type: array, items: { $ref: '#/components/schemas/IdleEquipment' } }, asOf: { $ref: '#/components/schemas/Date' } } }, meta: { $ref: '#/components/schemas/PageMeta' } } }
+    DashboardResponse: { type: object, required: [data, meta], properties: { data: { type: object, required: [role, scope, period, metrics, alerts, generatedAt], properties: { role: { $ref: '#/components/schemas/HumanRole' }, scope: { $ref: '#/components/schemas/Scope' }, period: { type: object, properties: { from: { oneOf: [{ $ref: '#/components/schemas/Date' }, { type: 'null' }] }, through: { oneOf: [{ $ref: '#/components/schemas/Date' }, { type: 'null' }] } }, metrics: { type: array, items: { type: object, required: [key, value, unit, definition], properties: { key: { type: string }, value: { type: [number, string, 'null'] }, unit: { type: [string, 'null'] }, definition: { type: string } } } }, alerts: { type: array, items: { type: object, properties: { key: { type: string }, count: { type: integer }, severity: { $ref: '#/components/schemas/Severity' } } } }, generatedAt: { $ref: '#/components/schemas/Timestamp' } } }, meta: { $ref: '#/components/schemas/EnvelopeMeta' } } } }
+    PagedSearchResponse: { type: object, required: [data, meta], properties: { data: { type: array, items: { type: object, required: [resourceType, resourceId, title, subtitle, href], properties: { resourceType: { type: string }, resourceId: { $ref: '#/components/schemas/UUID' }, title: { type: string }, subtitle: { type: [string, 'null'] }, href: { type: string } } } }, meta: { $ref: '#/components/schemas/PageMeta' } } }
+    ReportDataResponse: { type: object, required: [data, meta], properties: { data: { type: object, required: [reportId, type, generatedAt, columns, rows, units, filters], properties: { reportId: { $ref: '#/components/schemas/UUID' }, type: { $ref: '#/components/schemas/ReportType' }, generatedAt: { $ref: '#/components/schemas/Timestamp' }, columns: { type: array, items: { type: object, required: [key, label], properties: { key: { type: string }, label: { type: string }, unit: { type: [string, 'null'] } } } }, rows: { type: array, items: { type: object, additionalProperties: true } }, units: { type: object, additionalProperties: { type: string } }, filters: { type: object, additionalProperties: true } } }, meta: { $ref: '#/components/schemas/EnvelopeMeta' } } }
+    ExportCreate: { type: object, required: [type, format, filters], properties: { maxRows: { type: integer, minimum: 1, maximum: 25000, description: 'Optional caller-requested row cap; synchronous export threshold is 25,000 result rows. Larger un-capped results are queued asynchronously.' }, type: { $ref: '#/components/schemas/ReportType' }, format: { $ref: '#/components/schemas/ExportFormat' }, filters: { type: object, description: 'Report filters; from and through, when supplied, are inclusive YYYY-MM-DD dates in Asia/Kolkata. Currency values use INR.', properties: { from: { $ref: '#/components/schemas/Date' }, through: { $ref: '#/components/schemas/Date' }, projectId: { $ref: '#/components/schemas/UUID' }, siteId: { $ref: '#/components/schemas/UUID' } }, additionalProperties: true }, columns: { type: array, items: { type: string } } }, additionalProperties: false, example: { type: UTILIZATION, format: XLSX, filters: { from: '2026-09-01', through: '2026-09-30', projectId: 2a47ee69-7c11-4fda-bdc7-d83c305a1520 }, maxRows: 25000 } }
+    ExportJob: { type: object, required: [id, type, format, status, createdAt, completedAt, expiresAt, downloadAvailable], properties: { id: { $ref: '#/components/schemas/UUID' }, type: { $ref: '#/components/schemas/ReportType' }, format: { $ref: '#/components/schemas/ExportFormat' }, status: { type: string, enum: [QUEUED, RUNNING, COMPLETED, FAILED, EXPIRED] }, createdAt: { $ref: '#/components/schemas/Timestamp' }, completedAt: { oneOf: [{ $ref: '#/components/schemas/Timestamp' }, { type: 'null' }] }, expiresAt: { oneOf: [{ $ref: '#/components/schemas/Timestamp' }, { type: 'null' }] }, downloadAvailable: { type: boolean }, sizeBytes: { type: [integer, 'null'], minimum: 0, description: 'Actual generated file size; no maximum byte limit is set by policy.' } } }
+    ExportJobResponse: { type: object, required: [data, meta], properties: { data: { $ref: '#/components/schemas/ExportJob' }, meta: { $ref: '#/components/schemas/EnvelopeMeta' } } }
+    AssistantRequest: { type: object, required: [question], properties: { question: { type: string, minLength: 1, maxLength: 4000 }, projectId: { $ref: '#/components/schemas/UUID' }, siteId: { $ref: '#/components/schemas/UUID' }, conversationId: { oneOf: [{ $ref: '#/components/schemas/UUID' }, { type: 'null' }] } }, additionalProperties: false }
+    SummaryRequest: { type: object, required: [period], properties: { period: { type: object, required: [from, through], properties: { from: { $ref: '#/components/schemas/Date' }, through: { $ref: '#/components/schemas/Date' } } }, projectIds: { type: array, items: { $ref: '#/components/schemas/UUID' } }, siteIds: { type: array, items: { $ref: '#/components/schemas/UUID' } } }, additionalProperties: false }
+    AIAnswer:
+      type: object
+      required: [interactionId, status, answer, recommendations, visualizations, dataFreshAt, missingInformation, uncertainty, provider]
+      properties: { interactionId: { $ref: '#/components/schemas/UUID' }, status: { type: string, enum: [COMPLETED, INSUFFICIENT_DATA, PROVIDERS_UNAVAILABLE, REJECTED_BY_VALIDATION] }, answer: { type: [string, 'null'] }, recommendations: { type: array, items: { type: object, required: [recordRef, rank, reason, supportingFacts, constraints, confidence], properties: { recordRef: { type: object, required: [type, id], properties: { type: { type: string }, id: { $ref: '#/components/schemas/UUID' } } }, rank: { type: integer, minimum: 1 }, reason: { type: string }, supportingFacts: { type: array, items: { type: object, properties: { label: { type: string }, value: { type: [string, number, boolean, 'null'] }, sourceRef: { type: object, properties: { type: { type: string }, id: { $ref: '#/components/schemas/UUID' } } } } } }, constraints: { type: array, items: { type: string } }, confidence: { type: [number, 'null'], minimum: 0, maximum: 1 } } } }, visualizations: { type: array, items: { $ref: '#/components/schemas/AIVisualization' } }, dataFreshAt: { oneOf: [{ $ref: '#/components/schemas/Timestamp' }, { type: 'null' }] }, missingInformation: { type: array, items: { type: string } }, uncertainty: { type: [string, 'null'] }, provider: { type: object, required: [alias, fallbackUsed], properties: { alias: { type: [string, 'null'] }, fallbackUsed: { type: boolean } } } }
+    AIVisualizationTable: { type: object, required: [kind, title, columns, rows], properties: { kind: { const: TABLE }, title: { type: string }, columns: { type: array, items: { type: object, required: [key, label], properties: { key: { type: string }, label: { type: string }, unit: { type: [string, 'null'] } } } }, rows: { type: array, items: { type: object, additionalProperties: { type: [string, number, boolean, 'null'] } } } }, additionalProperties: false, example: { kind: TABLE, title: 'Eligible equipment', columns: [{ key: equipmentCode, label: Equipment, unit: null }, { key: availableFrom, label: Available from, unit: null }], rows: [{ equipmentCode: EQ-00042, availableFrom: '2026-11-01' }] } }
+    AIVisualizationChart: { type: object, required: [kind, title, chartType, xKey, series], properties: { kind: { const: CHART }, title: { type: string }, chartType: { type: string, enum: [BAR, LINE, DONUT] }, xKey: { type: string }, series: { type: array, items: { type: object, required: [key, label, points], properties: { key: { type: string }, label: { type: string }, unit: { type: [string, 'null'] }, points: { type: array, items: { type: object, required: [x, y], properties: { x: { type: [string, number] }, y: { type: number } } } } } } } }, additionalProperties: false, example: { kind: CHART, title: 'Verified operating hours', chartType: LINE, xKey: day, series: [{ key: hours, label: Operating hours, unit: h, points: [{ x: '2026-10-01', y: 7.5 }, { x: '2026-10-02', y: 8 }] }] } }
+    AIVisualization: { oneOf: [{ $ref: '#/components/schemas/AIVisualizationTable' }, { $ref: '#/components/schemas/AIVisualizationChart' }] }
+    AIProviderStatus: { type: string, enum: [HEALTHY, DEGRADED, CIRCUIT_OPEN, DISABLED, UNCONFIGURED, UNKNOWN] }
+    AIProviderHealth: { type: object, required: [alias, status, isPrimary, fallbackOrder, latencyMs, lastSuccessAt, lastErrorCode], properties: { alias: { type: string }, status: { $ref: '#/components/schemas/AIProviderStatus' }, isPrimary: { type: boolean }, fallbackOrder: { type: [integer, 'null'], minimum: 1 }, latencyMs: { type: [integer, 'null'], minimum: 0 }, lastSuccessAt: { oneOf: [{ $ref: '#/components/schemas/Timestamp' }, { type: 'null' }] }, lastErrorCode: { type: [string, 'null'] } } }
+    AIProviderHealthResponse: { type: object, required: [data, meta], properties: { data: { type: object, required: [checkedAt, providers], properties: { checkedAt: { $ref: '#/components/schemas/Timestamp' }, providers: { type: array, items: { $ref: '#/components/schemas/AIProviderHealth' } } } }, meta: { $ref: '#/components/schemas/EnvelopeMeta' } } }
+    AIAnswerResponse: { type: object, required: [data, meta], properties: { data: { $ref: '#/components/schemas/AIAnswer' }, meta: { $ref: '#/components/schemas/EnvelopeMeta' } } }
+    LifecycleEvent: { type: object, required: [id, equipmentId, eventType, occurredAt, sourceRecord, responsibleUserId, notes], properties: { id: { $ref: '#/components/schemas/UUID' }, equipmentId: { $ref: '#/components/schemas/UUID' }, eventType: { type: string }, occurredAt: { $ref: '#/components/schemas/Timestamp' }, sourceRecord: { type: object, properties: { type: { type: string }, id: { $ref: '#/components/schemas/UUID' } } }, responsibleUserId: { oneOf: [{ $ref: '#/components/schemas/UUID' }, { type: 'null' }] }, notes: { type: [string, 'null'] } } }
+    PagedLifecycleResponse: { type: object, required: [data, meta], properties: { data: { type: array, items: { $ref: '#/components/schemas/LifecycleEvent' } }, meta: { $ref: '#/components/schemas/PageMeta' } } }
+    AuditEvent: { type: object, required: [id, actorId, actorType, action, resourceType, resourceId, occurredAt, before, after, reason, outcome, requestId, metadata], properties: { id: { $ref: '#/components/schemas/UUID' }, actorId: { oneOf: [{ $ref: '#/components/schemas/UUID' }, { type: 'null' }] }, actorType: { type: string, enum: [USER, SYSTEM] }, action: { type: string }, resourceType: { type: string }, resourceId: { oneOf: [{ $ref: '#/components/schemas/UUID' }, { type: 'null' }] }, occurredAt: { $ref: '#/components/schemas/Timestamp' }, before: { type: [object, 'null'] }, after: { type: [object, 'null'] }, reason: { type: [string, 'null'] }, outcome: { type: [string, 'null'] }, requestId: { type: string }, metadata: { type: [object, 'null'] } } }
+    PagedAuditResponse: { type: object, required: [data, meta], properties: { data: { type: array, items: { $ref: '#/components/schemas/AuditEvent' } }, meta: { $ref: '#/components/schemas/PageMeta' } } }
+    AuditEventResponse: { type: object, required: [data, meta], properties: { data: { $ref: '#/components/schemas/AuditEvent' }, meta: { $ref: '#/components/schemas/EnvelopeMeta' } } }
+    ImportEntityType: { type: string, enum: [EQUIPMENT, PROJECT, SITE, OPERATING_HOUR_READING] }
+    ImportValidationUpload: { type: object, required: [entityType, file], properties: { entityType: { $ref: '#/components/schemas/ImportEntityType' }, file: { type: string, format: binary, contentMediaType: text/csv } }, additionalProperties: false }
+    ImportValidationReport: { type: object, required: [validationId, entityType, sourceDigest, status, rowCount, validRows, invalidRows, warnings, expiresAt], properties: { validationId: { $ref: '#/components/schemas/UUID' }, entityType: { $ref: '#/components/schemas/ImportEntityType' }, sourceDigest: { type: string, pattern: '^[a-f0-9]{64}$' }, status: { type: string, enum: [VALID, INVALID] }, rowCount: { type: integer, minimum: 0 }, validRows: { type: integer, minimum: 0 }, invalidRows: { type: integer, minimum: 0 }, warnings: { type: array, items: { type: object, required: [row, code, message], properties: { row: { type: integer, minimum: 1 }, code: { type: string }, message: { type: string } } } }, errors: { type: array, items: { type: object, required: [row, field, code, message], properties: { row: { type: integer, minimum: 1 }, field: { type: string }, code: { type: string }, message: { type: string } } } }, expiresAt: { $ref: '#/components/schemas/Timestamp' } } }
+    ImportValidationResponse: { type: object, required: [data, meta], properties: { data: { $ref: '#/components/schemas/ImportValidationReport' }, meta: { $ref: '#/components/schemas/EnvelopeMeta' } } }
+    ImportCommitRequest: { type: object, required: [sourceDigest, idempotencyKey], properties: { sourceDigest: { type: string, pattern: '^[a-f0-9]{64}$' }, idempotencyKey: { type: string, minLength: 1, maxLength: 128 } }, additionalProperties: false }
+    ImportJob: { type: object, required: [id, validationId, entityType, status, createdAt, completedAt, importedRows, rejectedRows], properties: { id: { $ref: '#/components/schemas/UUID' }, validationId: { $ref: '#/components/schemas/UUID' }, entityType: { $ref: '#/components/schemas/ImportEntityType' }, status: { type: string, enum: [QUEUED, RUNNING, COMPLETED, FAILED] }, createdAt: { $ref: '#/components/schemas/Timestamp' }, completedAt: { oneOf: [{ $ref: '#/components/schemas/Timestamp' }, { type: 'null' }] }, importedRows: { type: integer, minimum: 0 }, rejectedRows: { type: integer, minimum: 0 } } }
+    ImportJobResponse: { type: object, required: [data, meta], properties: { data: { $ref: '#/components/schemas/ImportJob' }, meta: { $ref: '#/components/schemas/EnvelopeMeta' } } }
+    AttachmentScanStatus: { type: string, enum: [QUARANTINED, CLEAN, REJECTED] }
+    AttachmentUpload:
+      type: object
+      required: [file, ownerType, ownerId]
+      properties:
+        file: { type: string, format: binary, x-maxBytes: 26214400, description: 'PDF/JPEG/PNG/CSV only; 25 MiB maximum. Quarantined pending malware scan.' }
+        ownerType: { type: string, enum: [EQUIPMENT, WORK_ORDER, BREAKDOWN, MOVEMENT, REQUIREMENT] }
+        ownerId: { $ref: '#/components/schemas/UUID' }
+    Attachment: { type: object, required: [id, ownerType, ownerId, fileName, mediaType, sizeBytes, scanStatus, retentionUntil, uploadedById, createdAt], properties: { id: { $ref: '#/components/schemas/UUID' }, ownerType: { type: string, enum: [EQUIPMENT, WORK_ORDER, BREAKDOWN, MOVEMENT, REQUIREMENT] }, ownerId: { $ref: '#/components/schemas/UUID' }, fileName: { type: string }, mediaType: { type: string, enum: [application/pdf, image/jpeg, image/png, text/csv] }, sizeBytes: { type: integer, minimum: 0, maximum: 26214400 }, scanStatus: { $ref: '#/components/schemas/AttachmentScanStatus' }, retentionUntil: { oneOf: [{ $ref: '#/components/schemas/Timestamp' }, { type: 'null' }], description: '365 days after owner closure; null while owner is open or legal hold applies.' }, uploadedById: { $ref: '#/components/schemas/UUID' }, createdAt: { $ref: '#/components/schemas/Timestamp' } } }
+    AttachmentResponse: { type: object, required: [data, meta], properties: { data: { $ref: '#/components/schemas/Attachment' }, meta: { $ref: '#/components/schemas/EnvelopeMeta' } } }
+    AIInteraction: { type: object, required: [id, requestedById, task, status, providerAlias, fallbackUsed, startedAt, completedAt, latencyMs, inputRecordRefs, output, uncertainty, validationIssues, createdAt], properties: { id: { $ref: '#/components/schemas/UUID' }, requestedById: { $ref: '#/components/schemas/UUID' }, task: { type: string }, status: { type: string, enum: [COMPLETED, INSUFFICIENT_DATA, PROVIDERS_UNAVAILABLE, REJECTED_BY_VALIDATION] }, providerAlias: { type: [string, 'null'] }, fallbackUsed: { type: boolean }, startedAt: { $ref: '#/components/schemas/Timestamp' }, completedAt: { oneOf: [{ $ref: '#/components/schemas/Timestamp' }, { type: 'null' }] }, latencyMs: { type: [integer, 'null'], minimum: 0 }, inputRecordRefs: { type: array, items: { type: object, properties: { type: { type: string }, id: { $ref: '#/components/schemas/UUID' } } } }, output: { type: [object, 'null'], additionalProperties: true }, uncertainty: { type: [string, 'null'] }, validationIssues: { type: array, items: { type: string } }, createdAt: { $ref: '#/components/schemas/Timestamp' } } }
+    AIInteractionResponse: { type: object, required: [data, meta], properties: { data: { $ref: '#/components/schemas/AIInteraction' }, meta: { $ref: '#/components/schemas/EnvelopeMeta' } } }
+    PagedAIInteractionResponse: { type: object, required: [data, meta], properties: { data: { type: array, items: { $ref: '#/components/schemas/AIInteraction' } }, meta: { $ref: '#/components/schemas/PageMeta' } } }
+    VersionRequest: { type: object, required: [expectedVersion], properties: { expectedVersion: { type: integer, minimum: 1 } }, additionalProperties: false }
+    HealthResponse: { type: object, required: [status], properties: { status: { type: string, enum: [ok, ready] } }, additionalProperties: false }
+    ErrorDetail: { type: object, required: [field, code, message], properties: { field: { type: string }, code: { type: string }, message: { type: string } }, additionalProperties: false }
+    ErrorResponse: { type: object, required: [error], properties: { error: { type: object, required: [code, message, requestId], properties: { code: { type: string }, message: { type: string }, requestId: { type: string }, details: { type: array, items: { $ref: '#/components/schemas/ErrorDetail' } } }, additionalProperties: false } }, additionalProperties: false }
+

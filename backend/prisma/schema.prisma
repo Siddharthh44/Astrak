@@ -1,0 +1,322 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum HumanRole {
+  ADMINISTRATOR
+  PROJECT_DIRECTOR
+  PROJECT_MANAGER
+  SITE_SUPERVISOR
+  MAINTENANCE_ENGINEER
+  MANAGEMENT
+}
+
+enum AccountStatus {
+  INVITED
+  ACTIVE
+  SUSPENDED
+  DEACTIVATED
+}
+
+enum ProjectStatus {
+  PLANNED
+  ACTIVE
+  ON_HOLD
+  COMPLETED
+  CANCELLED
+}
+
+enum SiteStatus {
+  ACTIVE
+  INACTIVE
+  CLOSED
+}
+
+enum ReadingStatus {
+  SUBMITTED
+  VERIFIED
+  REJECTED
+  CORRECTION_REQUESTED
+  SUPERSEDED
+}
+
+enum ReadingSource {
+  MANUAL
+  IMPORTED
+  TELEMETRY
+}
+
+enum MaintenanceType {
+  PREVENTIVE
+  INSPECTION
+  CORRECTIVE
+  REPAIR
+}
+
+enum WorkOrderStatus {
+  DRAFT
+  OPEN
+  SCHEDULED
+  IN_PROGRESS
+  AWAITING_PARTS
+  AWAITING_VERIFICATION
+  COMPLETED
+  CANCELLED
+}
+
+enum WorkOrderTaskStatus {
+  PENDING
+  IN_PROGRESS
+  COMPLETED
+  BLOCKED
+}
+
+enum AuditActorType {
+  USER
+  SYSTEM
+}
+
+model User {
+  id                 String                @id @default(uuid()) @db.Uuid
+  fullName           String                @map("full_name") @db.VarChar(160)
+  email              String                @unique @db.VarChar(320)
+  passwordHash       String                @map("password_hash")
+  role               HumanRole
+  status             AccountStatus         @default(INVITED)
+  lastLoginAt        DateTime?             @map("last_login_at") @db.Timestamptz(3)
+  createdAt          DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime              @updatedAt @map("updated_at") @db.Timestamptz(3)
+  sessions           Session[]
+  projectAccess      UserProject[]
+  siteAccess         UserSite[]
+  grants             UserPermissionGrant[]
+  submittedReadings  HourReading[]         @relation("ReadingSubmitter")
+  verifiedReadings   HourReading[]         @relation("ReadingVerifier")
+  createdWorkOrders  WorkOrder[]           @relation("WorkOrderCreator")
+  verifiedWorkOrders WorkOrder[]           @relation("WorkOrderVerifier")
+  auditEvents        AuditEvent[]          @relation("AuditActor")
+
+  @@map("users")
+}
+
+model UserProject {
+  userId    String  @map("user_id") @db.Uuid
+  projectId String  @map("project_id") @db.Uuid
+  user      User    @relation(fields: [userId], references: [id], onDelete: Restrict)
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Restrict)
+
+  @@id([userId, projectId])
+  @@map("user_projects")
+}
+
+model UserSite {
+  userId String @map("user_id") @db.Uuid
+  siteId String @map("site_id") @db.Uuid
+  user   User   @relation(fields: [userId], references: [id], onDelete: Restrict)
+  site   Site   @relation(fields: [siteId], references: [id], onDelete: Restrict)
+
+  @@id([userId, siteId])
+  @@map("user_sites")
+}
+
+model UserPermissionGrant {
+  userId     String  @map("user_id") @db.Uuid
+  permission String  @db.VarChar(80)
+  granted    Boolean @default(true)
+  user       User    @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@id([userId, permission])
+  @@map("user_permission_grants")
+}
+
+model Project {
+  id              String        @id @default(uuid()) @db.Uuid
+  code            String        @unique @db.VarChar(40)
+  name            String        @db.VarChar(200)
+  description     String?
+  location        String?
+  startDate       DateTime?     @map("start_date") @db.Date
+  expectedEndDate DateTime?     @map("expected_end_date") @db.Date
+  status          ProjectStatus @default(PLANNED)
+  remarks         String?
+  createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+  users           UserProject[]
+  sites           Site[]
+  readings        HourReading[]
+  workOrders      WorkOrder[]
+
+  @@map("projects")
+}
+
+model Site {
+  id         String        @id @default(uuid()) @db.Uuid
+  projectId  String        @map("project_id") @db.Uuid
+  code       String        @db.VarChar(40)
+  name       String        @db.VarChar(200)
+  location   String?
+  status     SiteStatus    @default(ACTIVE)
+  createdAt  DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+  project    Project       @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  users      UserSite[]
+  readings   HourReading[]
+  workOrders WorkOrder[]
+
+  @@unique([projectId, code])
+  @@unique([id, projectId])
+  @@map("sites")
+}
+
+model Equipment {
+  id                       String        @id @default(uuid()) @db.Uuid
+  equipmentCode            String        @unique @map("equipment_code") @db.VarChar(80)
+  name                     String        @db.VarChar(200)
+  currentStatus            String        @default("AVAILABLE") @map("current_status") @db.VarChar(50)
+  currentProjectId         String?       @map("current_project_id") @db.Uuid
+  currentSiteId            String?       @map("current_site_id") @db.Uuid
+  latestVerifiedHours      Decimal?      @map("latest_verified_hours") @db.Decimal(65, 30)
+  lastMaintenanceHours     Decimal?      @map("last_maintenance_hours") @db.Decimal(65, 30)
+  maintenanceIntervalHours Decimal       @default(250) @map("maintenance_interval_hours") @db.Decimal(65, 30)
+  createdAt                DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt                DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+  readings                 HourReading[]
+  workOrders               WorkOrder[]
+
+  @@index([currentProjectId, currentSiteId])
+  @@map("equipment")
+}
+
+model Session {
+  idHash            String    @id @map("id_hash") @db.Char(64)
+  csrfHash          String    @map("csrf_hash") @db.Char(64)
+  userId            String    @map("user_id") @db.Uuid
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  lastSeenAt        DateTime  @default(now()) @map("last_seen_at") @db.Timestamptz(3)
+  idleExpiresAt     DateTime  @map("idle_expires_at") @db.Timestamptz(3)
+  absoluteExpiresAt DateTime  @map("absolute_expires_at") @db.Timestamptz(3)
+  revokedAt         DateTime? @map("revoked_at") @db.Timestamptz(3)
+  user              User      @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([userId, revokedAt])
+  @@index([idleExpiresAt, absoluteExpiresAt])
+  @@map("sessions")
+}
+
+model HourReading {
+  id                    String        @id @default(uuid()) @db.Uuid
+  equipmentId           String        @map("equipment_id") @db.Uuid
+  readAt                DateTime      @map("read_at") @db.Timestamptz(3)
+  previousAcceptedHours Decimal?      @map("previous_accepted_hours") @db.Decimal(65, 30)
+  submittedHours        Decimal       @map("submitted_hours") @db.Decimal(65, 30)
+  deltaHours            Decimal?      @map("delta_hours") @db.Decimal(65, 30)
+  projectId             String?       @map("project_id") @db.Uuid
+  siteId                String?       @map("site_id") @db.Uuid
+  submittedById         String        @map("submitted_by_id") @db.Uuid
+  verifiedById          String?       @map("verified_by_id") @db.Uuid
+  status                ReadingStatus @default(SUBMITTED)
+  source                ReadingSource
+  remarks               String?
+  idempotencyKey        String        @map("idempotency_key") @db.VarChar(120)
+  createdAt             DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  project               Project?      @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  equipment             Equipment     @relation(fields: [equipmentId], references: [id], onDelete: Restrict)
+  site                  Site?         @relation(fields: [siteId, projectId], references: [id, projectId], onDelete: Restrict)
+  submitter             User          @relation("ReadingSubmitter", fields: [submittedById], references: [id], onDelete: Restrict)
+  verifier              User?         @relation("ReadingVerifier", fields: [verifiedById], references: [id], onDelete: Restrict)
+
+  @@unique([equipmentId, source, idempotencyKey])
+  @@index([equipmentId, readAt, status])
+  @@index([projectId, siteId, readAt])
+  @@map("hour_readings")
+}
+
+model WorkOrder {
+  id                       String          @id @default(uuid()) @db.Uuid
+  equipmentId              String          @map("equipment_id") @db.Uuid
+  projectId                String?         @map("project_id") @db.Uuid
+  siteId                   String?         @map("site_id") @db.Uuid
+  type                     MaintenanceType
+  reason                   String
+  status                   WorkOrderStatus @default(OPEN)
+  createdById              String          @map("created_by_id") @db.Uuid
+  scheduledAt              DateTime?       @map("scheduled_at") @db.Timestamptz(3)
+  startedAt                DateTime?       @map("started_at") @db.Timestamptz(3)
+  completedAt              DateTime?       @map("completed_at") @db.Timestamptz(3)
+  maintenanceHours         Decimal?        @map("maintenance_hours") @db.Decimal(65, 30)
+  workPerformed            String?         @map("work_performed")
+  technician               String?
+  downtimeHours            Decimal?        @map("downtime_hours") @db.Decimal(65, 30)
+  nextMaintenanceThreshold Decimal?        @map("next_maintenance_threshold") @db.Decimal(65, 30)
+  safetyHold               Boolean         @default(false) @map("safety_hold")
+  verifiedById             String?         @map("verified_by_id") @db.Uuid
+  verifiedAt               DateTime?       @map("verified_at") @db.Timestamptz(3)
+  remarks                  String?
+  createdAt                DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt                DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+  equipment                Equipment       @relation(fields: [equipmentId], references: [id], onDelete: Restrict)
+  project                  Project?        @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  site                     Site?           @relation(fields: [siteId, projectId], references: [id, projectId], onDelete: Restrict)
+  creator                  User            @relation("WorkOrderCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  verifier                 User?           @relation("WorkOrderVerifier", fields: [verifiedById], references: [id], onDelete: Restrict)
+  tasks                    WorkOrderTask[]
+  parts                    WorkOrderPart[]
+
+  @@index([equipmentId, status, createdAt])
+  @@index([projectId, siteId, createdAt])
+  @@index([status, scheduledAt])
+  @@map("work_orders")
+}
+
+model WorkOrderTask {
+  id          String              @id @default(uuid()) @db.Uuid
+  workOrderId String              @map("work_order_id") @db.Uuid
+  description String              @db.VarChar(2000)
+  status      WorkOrderTaskStatus @default(PENDING)
+  finding     String?             @db.VarChar(4000)
+  createdAt   DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+  workOrder   WorkOrder           @relation(fields: [workOrderId], references: [id], onDelete: Restrict)
+
+  @@index([workOrderId, createdAt])
+  @@map("work_order_tasks")
+}
+
+model WorkOrderPart {
+  id          String    @id @default(uuid()) @db.Uuid
+  workOrderId String    @map("work_order_id") @db.Uuid
+  name        String    @db.VarChar(200)
+  quantity    Decimal   @db.Decimal(20, 6)
+  unit        String?   @db.VarChar(80)
+  workOrder   WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Restrict)
+
+  @@index([workOrderId])
+  @@map("work_order_parts")
+}
+
+model AuditEvent {
+  id           String         @id @default(uuid()) @db.Uuid
+  actorId      String?        @map("actor_id") @db.Uuid
+  actorType    AuditActorType @map("actor_type")
+  action       String         @db.VarChar(120)
+  resourceType String         @map("resource_type") @db.VarChar(80)
+  resourceId   String?        @map("resource_id") @db.Uuid
+  occurredAt   DateTime       @default(now()) @map("occurred_at") @db.Timestamptz(3)
+  before       Json?
+  after        Json?
+  reason       String?
+  outcome      String?        @db.VarChar(80)
+  requestId    String         @map("request_id") @db.VarChar(100)
+  metadata     Json?
+  actor        User?          @relation("AuditActor", fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@index([resourceType, resourceId, occurredAt])
+  @@index([actorId, occurredAt])
+  @@map("audit_events")
+}
