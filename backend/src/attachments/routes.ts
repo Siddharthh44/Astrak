@@ -125,6 +125,21 @@ async function ownerVisible(db: PrismaClient | any, actor: Actor, type: OwnerTyp
 export function createAttachmentRouter(repository: AstrakRepository, db: PrismaClient, _workOrders?: WorkOrderRepository, storage?: QuarantineStorage) {
   const router = Router();
   const auth = requireAuth(repository);
+  router.get('/attachments', auth, requirePermission('attachments.read'), async (req, res) => {
+    const actor = await currentActor(repository, req.actor!.id);
+    const rows = await db.attachment.findMany({
+      where: { deletedAt: null },
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+    }) as AttachmentRow[];
+    const visible: ReturnType<typeof publicMetadata>[] = [];
+    for (const row of rows) {
+      if (await ownerVisible(db, actor, row.ownerType as OwnerType, row.ownerId)) {
+        visible.push(publicMetadata(row));
+      }
+    }
+    res.json({ data: visible, meta: { requestId: req.requestId, total: visible.length } });
+  });
   router.post('/attachments', auth, requirePermission('attachments.upload'), requireCsrf, async (req, res) => {
     const file = await parseMultipart(req);
     const actor = await currentActor(repository, req.actor!.id);
