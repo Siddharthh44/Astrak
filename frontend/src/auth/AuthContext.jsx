@@ -14,6 +14,7 @@ export function AuthProvider({ children }) {
   const [scope, setScope] = useState({ projectIds: [], siteIds: [] });
   const [isLoading, setIsLoading] = useState(true);
   const [sessionUnavailable, setSessionUnavailable] = useState(false);
+  const [sessionRetryAfter, setSessionRetryAfter] = useState(0);
   const [theme, setTheme] = useState(() => localStorage.getItem('astrak_theme') || 'light');
 
   // Apply theme to document element
@@ -33,6 +34,7 @@ export function AuthProvider({ children }) {
       const res = await authApi.getSession();
       const sessionData = resolveSessionBootstrap(res.data?.data);
       setSessionUnavailable(false);
+      setSessionRetryAfter(0);
       if (sessionData.authenticated) {
         setUser(sessionData.user);
         setPermissions(sessionData.permissions);
@@ -44,8 +46,17 @@ export function AuthProvider({ children }) {
       }
     } catch (err) {
       if (classifySessionFailure(err) === 'unauthenticated') {
+        setSessionRetryAfter(0);
         clearUserSession({ queryClient, setUser, setPermissions, setScope, setSessionUnavailable });
       } else {
+        const status = err?.response?.status;
+        if (status === 429) {
+          const raw = err?.response?.headers?.['retry-after'];
+          const parsed = Number.parseInt(raw, 10);
+          setSessionRetryAfter(Number.isFinite(parsed) && parsed > 0 ? parsed : 60);
+        } else {
+          setSessionRetryAfter(0);
+        }
         setSessionUnavailable(true);
       }
     } finally {
@@ -72,6 +83,7 @@ export function AuthProvider({ children }) {
       if (data?.user) {
         clearUserQueryData(queryClient);
         setSessionUnavailable(false);
+      setSessionRetryAfter(0);
         setUser(data.user);
         setPermissions(data.permissions || []);
         setScope(data.scope || { projectIds: [], siteIds: [] });
@@ -116,6 +128,7 @@ export function AuthProvider({ children }) {
       isAuthenticated: !!user,
       isLoading,
       sessionUnavailable,
+      sessionRetryAfter,
       theme,
       toggleTheme,
       login,
@@ -123,7 +136,7 @@ export function AuthProvider({ children }) {
       hasPermission,
       reloadSession: loadSession,
     }),
-    [user, permissions, scope, isLoading, sessionUnavailable, theme, toggleTheme, login, logout, hasPermission, loadSession]
+    [user, permissions, scope, isLoading, sessionUnavailable, sessionRetryAfter, theme, toggleTheme, login, logout, hasPermission, loadSession]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

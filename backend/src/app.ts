@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import express, { type ErrorRequestHandler } from 'express';
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
@@ -69,27 +69,67 @@ export function createApp({ repository, workOrders, db, databaseReady, logger = 
     next();
   });
 
-  const generalLimiter = rateLimit({
-    ...(env.NODE_ENV === 'production' && db ? { store: new PostgresRateLimitStore(db, 'general', env.RATE_LIMIT_WINDOW_MS) } : {}),
-    windowMs: env.RATE_LIMIT_WINDOW_MS,
-    limit: env.RATE_LIMIT_MAX,
+  const sessionOrIpKey = (req: express.Request) => {
+    const token = req.cookies?.[env.SESSION_COOKIE_NAME];
+    if (typeof token === 'string' && token.length > 0) {
+      return `sess:${createHash('sha256').update(token).digest('hex').slice(0, 32)}`;
+    }
+    return `ip:${ipKeyGenerator(req.ip || '127.0.0.1')}`;
+  };
+  const makeLimiter = (
+    bucket: string,
+    windowMs: number,
+    limit: number | ((req: express.Request) => number),
+    message: string,
+    opts?: { keyGenerator?: (req: express.Request) => string; skipSuccessfulRequests?: boolean; skip?: (req: express.Request) => boolean },
+  ) => rateLimit({
+    ...(env.NODE_ENV === 'production' && db ? { store: new PostgresRateLimitStore(db, bucket, windowMs) } : {}),
+    windowMs,
+    limit,
     standardHeaders: 'draft-8',
     legacyHeaders: false,
-    handler: (req, res) => res.status(429).json({ error: { code: 'RATE_LIMITED', message: 'Too many API requests.', requestId: req.requestId } }),
+    keyGenerator: opts?.keyGenerator ?? sessionOrIpKey,
+    skipSuccessfulRequests: opts?.skipSuccessfulRequests ?? false,
+    skip: opts?.skip,
+    handler: (req, res) => res.status(429).json({ error: { code: 'RATE_LIMITED', message, requestId: req.requestId } }),
   });
-  const authLimiter = rateLimit({
-    ...(env.NODE_ENV === 'production' && db ? { store: new PostgresRateLimitStore(db, 'auth', env.RATE_LIMIT_WINDOW_MS) } : {}),
-    windowMs: env.RATE_LIMIT_WINDOW_MS,
-    limit: env.AUTH_RATE_LIMIT_MAX,
-    standardHeaders: 'draft-8',
-    legacyHeaders: false,
+
+  const sessionLimiter = makeLimiter('session', 60_000, 120, 'Too many session verification requests.');
+  const loginLimiter = makeLimiter('login', env.RATE_LIMIT_WINDOW_MS, env.AUTH_RATE_LIMIT_MAX, 'Too many failed login attempts.', {
     keyGenerator: (req) => `${ipKeyGenerator(req.ip || '127.0.0.1')}:${String((req.body as any)?.email ?? '').trim().toLowerCase()}`,
-    handler: (req, res) => res.status(429).json({ error: { code: 'RATE_LIMITED', message: 'Too many authentication attempts.', requestId: req.requestId } }),
+    skipSuccessfulRequests: true,
   });
+  const passwordLimiter = makeLimiter('password', env.RATE_LIMIT_WINDOW_MS, 5, 'Too many password change attempts.');
+  const invitationLimiter = makeLimiter('invitations', env.RATE_LIMIT_WINDOW_MS, 10, 'Too many invitation requests.');
+  const notificationLimiter = makeLimiter('notifications', 60_000, 60, 'Too many notification requests.');
+  const attachmentUploadLimiter = makeLimiter('attachments', env.RATE_LIMIT_WINDOW_MS, 20, 'Too many attachment upload requests.', {
+    skip: (req) => req.method !== 'POST',
+  });
+  const generalLimiter = makeLimiter(
+    'general',
+    env.RATE_LIMIT_WINDOW_MS,
+    (req) => (req.cookies?.[env.SESSION_COOKIE_NAME] ? env.RATE_LIMIT_MAX : env.UNAUTH_RATE_LIMIT_MAX),
+    'Too many API requests.',
+    {
+      skip: (req) =>
+        req.path === '/auth/session' ||
+        req.path === '/auth/login' ||
+        req.path === '/auth/password/change' ||
+        req.path === '/auth/invitations/accept' ||
+        req.path.startsWith('/invitations') ||
+        req.path.startsWith('/notifications') ||
+        req.path.startsWith('/ai'),
+    },
+  );
+
+  app.use('/api/v1/auth/session', sessionLimiter);
+  app.use('/api/v1/auth/login', loginLimiter);
+  app.use('/api/v1/auth/password/change', passwordLimiter);
+  app.use('/api/v1/auth/invitations/accept', invitationLimiter);
+  app.use('/api/v1/invitations', invitationLimiter);
+  app.use('/api/v1/notifications', notificationLimiter);
+  app.use('/api/v1/attachments', attachmentUploadLimiter);
   app.use('/api/v1', generalLimiter);
-  app.use('/api/v1/auth/login', authLimiter);
-  app.use('/api/v1/auth/invitations/accept', authLimiter);
-  app.use('/api/v1/auth/password/change', authLimiter);
 
   const api = express.Router();
   api.get('/health/live', (_req, res) => res.json({ status: 'ok' }));

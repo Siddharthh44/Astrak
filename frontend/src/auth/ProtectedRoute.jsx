@@ -1,10 +1,21 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from './useAuth';
 import { protectedRouteDecision } from './session-state.js';
 
 export function ProtectedRoute({ children, requiredPermission }) {
-  const { isAuthenticated, isLoading, sessionUnavailable, permissions, reloadSession } = useAuth();
+  const { isAuthenticated, isLoading, sessionUnavailable, sessionRetryAfter, permissions, reloadSession } = useAuth();
+  const [countdown, setCountdown] = useState(sessionRetryAfter || 0);
+
+  useEffect(() => {
+    setCountdown(sessionRetryAfter || 0);
+  }, [sessionRetryAfter]);
+
+  useEffect(() => {
+    if (countdown <= 0) return;
+    const timer = setInterval(() => setCountdown((c) => Math.max(0, c - 1)), 1000);
+    return () => clearInterval(timer);
+  }, [countdown]);
   const location = useLocation();
   const decision = protectedRouteDecision({ isAuthenticated, isLoading, sessionUnavailable, permissions }, requiredPermission);
 
@@ -20,6 +31,20 @@ export function ProtectedRoute({ children, requiredPermission }) {
   }
 
   if (decision === 'unavailable') {
+    if (sessionRetryAfter > 0) {
+      return (
+        <div className="card" role="alert" style={{ maxWidth: 600, margin: '4rem auto', padding: '2rem' }}>
+          <h2>Too many requests</h2>
+          <p>Session verification is temporarily rate-limited. Your sign-in state has not been changed.</p>
+          {countdown > 0 ? (
+            <p style={{ color: 'var(--color-text-secondary)' }}>Please wait {countdown}s before retrying.</p>
+          ) : null}
+          <button className="btn btn-primary" disabled={countdown > 0} onClick={reloadSession}>
+            {countdown > 0 ? `Retry in ${countdown}s` : 'Retry'}
+          </button>
+        </div>
+      );
+    }
     return <div className="card" role="alert" style={{ maxWidth: 600, margin: '4rem auto', padding: '2rem' }}><h2>Session service unavailable</h2><p>The session could not be checked. Your sign-in state has not been changed.</p><button className="btn btn-primary" onClick={reloadSession}>Retry</button></div>;
   }
 
