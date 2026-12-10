@@ -1,0 +1,30 @@
+{
+  "phase": "9B",
+  "target": "127.0.0.1:5433/astrak_phase7b_regression_test",
+  "databaseVersionMajor": 19,
+  "syntheticOnly": true,
+  "migrationCount": 12,
+  "migrationChecksumsVerified": 12,
+  "command": "node scripts/run-db-integration.mjs --full-suite-only",
+  "fullSuite": {
+    "files": 47,
+    "passed": 486,
+    "failed": 0,
+    "skipped": 0,
+    "total": 486
+  },
+  "separatelyExecutedFocusedGroupsExcludedFromFullSuiteCount": {
+    "openApiBehavioral": 1,
+    "aiAndPostgresTools": 1,
+    "schemaReadiness": 4,
+    "connectionPolicy": 3,
+    "workerAndScheduler": 15,
+    "authenticatedApiSmoke": 18
+  },
+  "result": "PASS",
+  "notes": [
+    "The approved DPAPI secret was loaded in the same PowerShell process and the exact URL was checked without printing credentials.",
+    "No test was run against astrak_demo.",
+    "Focused groups repeat cases from the full suite and are not added to the full-suite count."
+  ]
+}

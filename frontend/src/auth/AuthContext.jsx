@@ -1,14 +1,19 @@
 import React, { createContext, useState, useEffect, useCallback, useMemo } from 'react';
 import { authApi } from '../api/auth.api';
+import { clearCsrfToken } from '../api/client';
 import { hasPermission as checkPermission } from './permissions';
+import { classifySessionFailure, clearUserQueryData, clearUserSession, resolveSessionBootstrap } from './session-state.js';
+import { useQueryClient } from '@tanstack/react-query';
 
 export const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
+  const queryClient = useQueryClient();
   const [user, setUser] = useState(null);
   const [permissions, setPermissions] = useState([]);
   const [scope, setScope] = useState({ projectIds: [], siteIds: [] });
   const [isLoading, setIsLoading] = useState(true);
+  const [sessionUnavailable, setSessionUnavailable] = useState(false);
   const [theme, setTheme] = useState(() => localStorage.getItem('astrak_theme') || 'light');
 
   // Apply theme to document element
@@ -21,44 +26,55 @@ export function AuthProvider({ children }) {
     setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
   }, []);
 
-  // Bootstrap session from session cookie or mock
+  // Bootstrap session from session cookie
   const loadSession = useCallback(async () => {
     try {
       setIsLoading(true);
       const res = await authApi.getSession();
-      const sessionData = res.data?.data;
-      if (sessionData?.user) {
+      const sessionData = resolveSessionBootstrap(res.data?.data);
+      setSessionUnavailable(false);
+      if (sessionData.authenticated) {
         setUser(sessionData.user);
-        setPermissions(sessionData.permissions || sessionData.user.permissions || []);
-        setScope(sessionData.scope || { projectIds: sessionData.user.projectIds, siteIds: sessionData.user.siteIds });
+        setPermissions(sessionData.permissions);
+        setScope(sessionData.scope);
       } else {
         setUser(null);
         setPermissions([]);
         setScope({ projectIds: [], siteIds: [] });
       }
     } catch (err) {
-      console.warn('[Astrak] No active session:', err.message);
-      setUser(null);
-      setPermissions([]);
-      setScope({ projectIds: [], siteIds: [] });
+      if (classifySessionFailure(err) === 'unauthenticated') {
+        clearUserSession({ queryClient, setUser, setPermissions, setScope, setSessionUnavailable });
+      } else {
+        setSessionUnavailable(true);
+      }
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [queryClient]);
 
   useEffect(() => {
     loadSession();
-  }, [loadSession]);
+    const handleUnauthorized = () => {
+      clearCsrfToken();
+      clearUserSession({ queryClient, setUser, setPermissions, setScope, setSessionUnavailable });
+    };
+    window.addEventListener('astrak:unauthorized', handleUnauthorized);
+    return () => window.removeEventListener('astrak:unauthorized', handleUnauthorized);
+  }, [loadSession, queryClient]);
 
   const login = useCallback(async (email, password) => {
     setIsLoading(true);
     try {
-      const res = await authApi.login(email, password);
-      const data = res.data?.data;
+      await authApi.login(email.trim(), password);
+      const sessionResponse = await authApi.getSession();
+      const data = sessionResponse.data?.data;
       if (data?.user) {
+        clearUserQueryData(queryClient);
+        setSessionUnavailable(false);
         setUser(data.user);
-        setPermissions(data.user.permissions || []);
-        setScope({ projectIds: data.user.projectIds || [], siteIds: data.user.siteIds || [] });
+        setPermissions(data.permissions || []);
+        setScope(data.scope || { projectIds: [], siteIds: [] });
         return { success: true, user: data.user };
       }
       return { success: false, error: 'Invalid response from server' };
@@ -66,11 +82,12 @@ export function AuthProvider({ children }) {
       return {
         success: false,
         error: err.response?.data?.error?.message || err.message || 'Login failed',
+        status: err.response?.status || null,
       };
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [queryClient]);
 
   const logout = useCallback(async () => {
     try {
@@ -78,26 +95,10 @@ export function AuthProvider({ children }) {
     } catch (err) {
       console.error('Logout error:', err);
     } finally {
-      setUser(null);
-      setPermissions([]);
-      setScope({ projectIds: [], siteIds: [] });
+      clearCsrfToken();
+      clearUserSession({ queryClient, setUser, setPermissions, setScope, setSessionUnavailable });
     }
-  }, []);
-
-  const switchDemoRole = useCallback(async (userId) => {
-    setIsLoading(true);
-    try {
-      const res = await authApi.switchDemoRole(userId);
-      const data = res.data?.data;
-      if (data?.user) {
-        setUser(data.user);
-        setPermissions(data.permissions || data.user.permissions || []);
-        setScope(data.scope || { projectIds: data.user.projectIds, siteIds: data.user.siteIds });
-      }
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
+  }, [queryClient]);
 
   const hasPermission = useCallback(
     (key) => {
@@ -114,15 +115,15 @@ export function AuthProvider({ children }) {
       scope,
       isAuthenticated: !!user,
       isLoading,
+      sessionUnavailable,
       theme,
       toggleTheme,
       login,
       logout,
-      switchDemoRole,
       hasPermission,
       reloadSession: loadSession,
     }),
-    [user, permissions, scope, isLoading, theme, toggleTheme, login, logout, switchDemoRole, hasPermission, loadSession]
+    [user, permissions, scope, isLoading, sessionUnavailable, theme, toggleTheme, login, logout, hasPermission, loadSession]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

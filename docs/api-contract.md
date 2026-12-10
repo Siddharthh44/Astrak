@@ -128,11 +128,11 @@ Canonical role values exposed by the API are exactly **`ADMINISTRATOR`, `PROJECT
 
 ### Authentication contract
 
-- All API operations use the `/api/v1` base path. `POST /api/v1/auth/login` and password forgot/reset operations are rate limited by account and source IP; exact thresholds are deployment configuration. Public registration is disabled.
+- All API operations use the `/api/v1` base path. `POST /api/v1/auth/login` is rate limited by account and source IP; exact thresholds are deployment configuration. Password forgot/reset paths are reserved but currently unavailable: both return the standard `404 NOT_FOUND` response until a secure recovery and delivery policy is approved. They do not modify account credentials or send recovery messages. Public registration is disabled.
 - Browser session cookie is `Secure`, `HttpOnly`, and `SameSite=Lax`; session ID rotates at login and privilege change. Mutating requests require CSRF protection. Sessions expire after 30 minutes idle and 12 hours absolute. MFA is deployment-dependent.
 - `POST /auth/logout` revokes the session. `GET /auth/session` returns the active user, role, effective permissions, project/site scope, and CSRF token; 401 if unauthenticated.
-- Passwords require at least 12 characters and a breached-password check. Password reset uses a single-use, expiring token delivered out-of-band. Responses do not reveal whether an email exists.
-- Inactive/suspended/deactivated accounts cannot authenticate; sessions are revoked on suspension, deactivation, password reset, or role change.
+- Passwords set or changed through available local-account flows require at least 12 characters and a breached-password check. Password recovery remains unavailable until an approved out-of-band delivery policy exists.
+- Inactive/suspended/deactivated accounts cannot authenticate; sessions are revoked on suspension, deactivation, password change, or role change.
 - MFA enablement follows deployment policy. No JWT access/refresh token flow is part of this contract.
 
 ### Effective permissions
@@ -235,8 +235,8 @@ All routes below are under `/api/v1`. Every protected endpoint requires an authe
 | `POST /auth/login` | Login; unauthenticated, rate limited | `{email,password}` | `200 {data:{user,csrfToken,expiresAt},meta}` + session cookie |
 | `POST /auth/logout` | Revoke current session | CSRF token | `204` and expire cookie |
 | `GET /auth/session` | Current actor and CSRF bootstrap | None | `200 {data:{user,permissions,scope:{projectIds,siteIds},csrfToken,expiresAt}}` |
-| `POST /auth/password/forgot` | Start reset; unauthenticated | `{email}` | `202 {data:{accepted:true}}` regardless of account existence |
-| `POST /auth/password/reset` | Complete reset; unauthenticated | `{token,newPassword}` | `204` |
+| `POST /auth/password/forgot` | Reserved; currently unavailable pending an approved recovery policy | `{email}` | `404 NOT_FOUND`; no account mutation or recovery delivery |
+| `POST /auth/password/reset` | Reserved; currently unavailable pending an approved recovery policy | `{token,newPassword}` | `404 NOT_FOUND`; no credential or session mutation |
 | `POST /auth/password/change` | Change own authenticated password; CSRF required | `{currentPassword,newPassword}` | `204`, revoke other sessions |
 | `POST /auth/invitations` | Create invitation; `users.manage` | `{email,fullName,role,projectIds,siteIds,permissionGrants?}` | `201 User` |
 | `GET /me` | Profile | None | `200 {data:User,meta}` |
@@ -298,7 +298,7 @@ Equipment list items may include permitted summary values but must not expose re
 | `POST /requirements/{requirementId}/submit` | `requirements.submit` | `{expectedVersion}` | `200 Requirement` |
 | `POST /requirements/{requirementId}/review` | `requirements.review`; cannot self-approve if configured | `{decision:"APPROVE"|"PARTIALLY_FULFILL"|"REJECT"|"ESCALATE",reason,allocationIds?}` | `200 Requirement` |
 | `GET /requirements/{requirementId}/availability` | `requirements.read`; scope | optional `asOf` | `200 AvailabilityResponse` |
-| `POST /requirements/{requirementId}/allocation-recommendations` | `ai.use`; scope | `{candidateLimit?,preferences?}` | `200 AIRecommendation` |
+| `POST /requirements/{requirementId}/allocation-recommendations` | `ai.use`, `requirements.read`, `equipment.read`, `allocations.read`, `maintenance.read`; scope | `{candidateLimit?,preferences?}` | `200 AIAnswer`; never an allocation approval |
 | `GET /allocations` | `allocations.read`; filters `equipmentId,projectId,siteId,requirementId,status,from,through` | scope | `200 Page<Allocation>` |
 | `POST /allocations` | `allocations.request`; Project Manager; assigned scope | `AllocationCreate` | `201 Allocation` always `DRAFT`; draft does not reserve equipment |
 | `PATCH /allocations/{allocationId}/draft` | `allocations.request`; requesting Project Manager; draft only | `AllocationDraftPatch` | `200 Allocation` |
@@ -420,21 +420,24 @@ Upload rules: allowlisted PDF/JPEG/PNG/CSV only, maximum 25 MiB per file, inspec
 |---|---|---|---|
 | `POST /ai/operations-assistant` | `ai.use`; scoped query service | `{question,projectId?,siteId?,conversationId?}` | `200 AIAnswer` |
 | `GET /equipment/{equipmentId}/ai-insights` | `ai.use`; `equipment.read`; equipment scope | `task?=EQUIPMENT_SUMMARY` | `200 AIAnswer`; contextual equipment-detail panel |
+| `GET /equipment/{equipmentId}/maintenance-risk` | `ai.use`; `maintenance.read`; equipment scope | — | `200 AIAnswer`; verified-hour and deterministic maintenance summary |
 | `POST /ai/idle-redeployment` | `ai.use`; scoped | `{projectId?,siteId?,asOf?,minIdleDays?}` | `200 AIAnswer` |
 | `POST /ai/management-summaries` | `ai.use`; authorized dashboard scope | `{period:{from,through},projectIds?,siteIds?}` | `200 AIAnswer` |
-| `POST /ai/maintenance-summaries` | `ai.use`; `maintenance.read`; permitted attachment/work-order refs | `{workOrderId?,attachmentIds?,question?}` | `200 AIAnswer` draft |
+| `POST /ai/maintenance-summaries` | `ai.use`; `maintenance.read`; authorized work-order scope | `{workOrderId?,attachmentIds?,question?}` | `200 AIAnswer` draft with workOrderId; `422` without a source; `501` for attachment IDs |
 | `POST /ai/data-quality-insights` | `ai.use`; scoped | `{projectId?,siteId?,equipmentId?}` | `200 AIAnswer` |
 | `GET /ai/provider-status` | `ai.configure` | — | `200 AIProviderHealthResponse`; sanitized status only, no secrets |
-| `GET /ai/interactions` | `ai.use`; own records, or authorized oversight | `task,status,from,to` | `200 Page<AIInteraction>` |
+| `GET /ai/interactions` | `ai.use`; own records, or Administrator with `audit.read` oversight | `task,status,from,to,page,pageSize,sort,order` | `200 Page<AIInteraction>` |
 | `GET /ai/interactions/{interactionId}` | `ai.use`; owner/scope | — | `200 AIInteraction` |
 
-Allocation recommendation is exposed with its requirement above. Every AI response has a normalized schema including `visualizations` (empty when none). Tables and charts use typed `AIVisualizationTable`/`AIVisualizationChart`; the frontend renders these without inferring operational decisions. Provider status exposes aliases and health metadata only. Every AI response has a normalized schema:
+`PATCH /settings/ai` and `GET /settings/ai` require `ai.configure`; provider status uses the same permission. Configuration changes cannot provide endpoints, credentials, model names, tools, or business policies. Aliases must match the server allowlist. AI is disabled unless the deployment flag, saved setting, and an installed approved adapter all agree. Settings and interaction history are persisted; interactions retain normalized output and scoped record references for 30 days, capped at 100 per owner, without the question or conversation transcript.
+
+Every AI response has a normalized schema including `visualizations` (empty when none). Tables and charts use typed `AIVisualizationTable`/`AIVisualizationChart`; every cell and point must equal a scalar fact returned by an authorized tool. Recommendation facts require source references and exact source values. Confidence remains null because calibration is not implemented. The frontend renders these without inferring operational decisions. Provider status exposes aliases and sanitized health metadata only. Requests and contexts are bounded; tool calls and iterations have server limits, and provider output must cite records returned by authorized read-only tools. Allocation recommendations require `ai.use`, `requirements.read`, `equipment.read`, `allocations.read`, and `maintenance.read`. Candidate equipment must match recorded type/specifications and pass deterministic date availability and safety checks. The current equipment schema has no category field, so candidates for categorized requirements are withheld. Raw attachment summarization is unsupported; any supplied attachment IDs receive `501 UNSUPPORTED_FEATURE`. Movement/deployment evidence is unavailable, so idle redeployment returns `INSUFFICIENT_DATA` without candidates. No conversation transcript storage or continuity is implemented; `conversationId` is accepted for compatibility but is not persisted or sent as conversation context.
 
 ```json
 {"data":{"interactionId":"uuid","status":"COMPLETED","answer":"Three eligible excavators match the requested dates.","recommendations":[{"recordRef":{"type":"EQUIPMENT","id":"uuid"},"rank":1,"reason":"Available for the full requested period and at the closest known site.","supportingFacts":[{"label":"Availability","value":"2026-11-01 to 2026-11-14","sourceRef":{"type":"ALLOCATION","id":"uuid"}}],"constraints":[],"confidence":null}],"dataFreshAt":"2026-10-11T08:30:00Z","missingInformation":[],"uncertainty":"Transport cost data is not recorded.","visualizations":[],"provider":{"alias":"primary","fallbackUsed":false}}}
 ```
 
-`confidence` is null unless calibrated and meaningful. Providers receive the same centralized rules, structured output schema, data minimization, and validation. Fallback order, transient failure classification, backoff, timeouts, retry limits, and circuit breakers are central settings. Provider adapters cannot change permissions or business rules. Prompt injection defenses treat retrieved documents/records as data. No generated SQL or direct provider write access. Provider call metadata and validation result are logged; sensitive prompt content and credentials are not indiscriminately logged. If all providers fail, return `503 AI_PROVIDERS_UNAVAILABLE`; core workflows remain available.
+`confidence` is null unless calibrated and meaningful. Providers receive the same centralized rules, structured output schema, data minimization, and validation. Fallback order, transient failure classification, backoff, timeouts, retry limits, and circuit breakers are central settings. Provider adapters cannot change permissions or business rules. Prompt injection defenses treat retrieved documents/records as data. No generated SQL or direct provider write access. Provider call metadata and validation result are logged; sensitive prompt content and credentials are not indiscriminately logged. If all providers are unavailable, return `503 AI_PROVIDERS_UNAVAILABLE`; if output fails safety/grounding validation, return `422 AI_OUTPUT_REJECTED`; core workflows remain available. AI request rate and in-flight limits currently apply per API process, so distributed enforcement remains a deployment requirement for multi-instance hosting.
 
 ## 7. Validation, transitions, and error codes
 
@@ -562,7 +565,7 @@ Every path is relative to OpenAPI server `/api/v1`; prepend that base exactly on
 | Frontend screen or action | Endpoint operations |
 |---|---|
 | Login, logout, session bootstrap | `POST /auth/login`, `POST /auth/logout`, `GET /auth/session` |
-| Forgot, reset, and change password | `POST /auth/password/forgot`, `/auth/password/reset`, `/auth/password/change` |
+| Password recovery and change | Forgot/reset paths are reserved and return `404` pending approved policy; `POST /auth/password/change` is available |
 | Own profile view/edit | `GET /me`, `PATCH /me` |
 | Six role dashboards | `GET /dashboard`; supporting `/analytics/utilization`, `/analytics/idle`, `/analytics/availability`, `/analytics/demand`, `/maintenance/overview`, `/notifications/count` |
 | Administrator dashboard widgets | `/audit-events`, `/settings/ai`, `/ai/provider-status`, `/health/ready`, `/ai/data-quality-insights` subject to endpoint permissions and deployment policy |
@@ -662,3 +665,7 @@ These are contracts only. No backend endpoint or workflow is implemented by this
 ## 15. Review gate
 
 Approved policy is recorded in §14. Production readiness remains gated on verifying each service's location and confirming Cemindia Projects Limited's residency requirements under §14.9, plus explicit implementation authorization. This update changes documentation only; it does not implement any endpoint or workflow.
+
+### Approved notification configuration MVP deferral — 2026-12-08
+
+GET/PATCH /settings/notifications remain broader contract requirements but are not implemented in Phase 6. Product approval defers persisted notification configuration to the Phase 9 backend completion backlog for review before frontend integration. Do not return placeholder configuration. Existing server-side recipient rules, maintenance thresholds and essential maintenance/safety notifications remain active for eligible recipients.

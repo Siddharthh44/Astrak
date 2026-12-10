@@ -1,0 +1,7 @@
+# Allocation availability
+
+Fleet availability is evaluated on the current calendar day in Asia/Kolkata. Approved, scheduled, dispatched, deployed and release-requested allocations reserve the inclusive planned start through expected release; a missing expected release is open-ended. A future reservation does not itself make equipment deployed today. The equipment availability endpoint tests the same inclusive overlap for the requested period and returns only commitment details within the caller's scope.
+
+Dashboard categories are mutually exclusive and use this precedence: equipment under an inspection, repair or preventive-maintenance status or active safety hold; deployed equipment (`IN_USE` or a current deployed/release-requested allocation); currently allocated equipment (other current blocking allocation or allocated/in-transport/awaiting-deployment status); available equipment (`AVAILABLE`); and all remaining equipment as unavailable. Total is the sum of those categories. Future reservations count distinct equipment and may overlap another category. Pending requests count scoped submitted and under-review allocations. Verified idle is unavailable until the application has sufficient evidence for the approved idle formula; an `IDLE` status alone is not counted as verified idle.
+
+This calculation uses the latest equipment status as evidence for requested periods. It does not predict future completion of maintenance or other status changes.

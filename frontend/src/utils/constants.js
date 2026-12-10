@@ -66,7 +66,7 @@ export const MAINTENANCE_ALERT_LEVEL = {
 };
 
 export const MAINTENANCE_ALERT_LABELS = {
-  [MAINTENANCE_ALERT_LEVEL.NORMAL]: 'Normal (>50h remaining)',
+  [MAINTENANCE_ALERT_LEVEL.NORMAL]: 'Normal',
   [MAINTENANCE_ALERT_LEVEL.UPCOMING]: 'Upcoming (≤50h remaining)',
   [MAINTENANCE_ALERT_LEVEL.DUE]: 'Due (threshold reached)',
   [MAINTENANCE_ALERT_LEVEL.OVERDUE]: 'Overdue (threshold exceeded)',
@@ -142,4 +142,4 @@ export const PRIORITY = {
 };
 
 export const DEFAULT_MAINTENANCE_INTERVAL_HOURS = 250;
-export const API_BASE_URL = '/api/v1';
+export const API_BASE_URL = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_BASE_URL) || '/api/v1';

@@ -1,64 +1,112 @@
-import React, { useState, useEffect } from 'react';
+import React from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '../../auth/useAuth';
 import { dashboardApi } from '../../api/dashboard.api';
 import { ROLE_LABELS, HUMAN_ROLES } from '../../utils/constants';
 import { StatusBadge } from '../../components/ui/StatusBadge';
-import { MaintenanceAlert } from '../../components/ui/MaintenanceAlert';
+import { Skeleton, SkeletonKpiCard, SkeletonChart, SkeletonTable } from '../../components/ui/Skeleton';
+import { ApiErrorState } from '../../components/ui/ApiErrorState';
+import { displayMetric } from '../../api/response.js';
 import { NavLink } from 'react-router-dom';
 import {
   TrendingUp,
-  AlertTriangle,
   Clock,
-  CheckCircle,
   Truck,
   ArrowRight,
   ShieldCheck,
   Bot,
+  Users,
+  Building2,
+  Wrench,
+  AlertTriangle,
+  CheckCircle2,
+  Activity,
+  FileText,
 } from 'lucide-react';
+import {
+  ResponsiveContainer,
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  Tooltip,
+  PieChart,
+  Pie,
+  Cell,
+  CartesianGrid,
+} from 'recharts';
+
+const STATUS_COLORS = {
+  AVAILABLE: '#065f46',
+  IN_USE: '#3730a3',
+  IDLE: '#92400e',
+  MAINTENANCE: '#991b1b',
+  UNDER_INSPECTION: '#854d0e',
+};
 
 export function DashboardPage() {
   const { user, role } = useAuth();
-  const [dashboardData, setDashboardData] = useState(null);
-  const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    let isMounted = true;
-    setLoading(true);
-    dashboardApi.getDashboard(role).then((res) => {
-      if (isMounted) {
-        setDashboardData(res.data?.data);
-        setLoading(false);
-      }
-    });
-    return () => {
-      isMounted = false;
-    };
-  }, [role]);
+  const { data: res, isLoading, error, refetch } = useQuery({
+    queryKey: ['dashboard', role],
+    queryFn: () => dashboardApi.getDashboard(),
+    staleTime: 30_000,
+  });
 
-  if (loading || !dashboardData) {
+  const dashboardData = res?.data?.data;
+
+  if (isLoading) {
     return (
-      <div style={{ padding: '2rem', textAlign: 'center', color: 'var(--color-text-muted)' }}>
-        Loading role dashboard metrics...
+      <div className="content-fade-in" style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div style={{ width: '40%' }}>
+            <Skeleton width="80%" height="1.75rem" />
+            <Skeleton width="60%" height="1rem" style={{ marginTop: '0.5rem' }} />
+          </div>
+          <div style={{ display: 'flex', gap: '0.5rem' }}>
+            <Skeleton width="120px" height="2.25rem" />
+            <Skeleton width="140px" height="2.25rem" />
+          </div>
+        </div>
+        <div className="grid-cols-4">
+          <SkeletonKpiCard />
+          <SkeletonKpiCard />
+          <SkeletonKpiCard />
+          <SkeletonKpiCard />
+        </div>
+        <div className="grid-cols-2">
+          <SkeletonChart />
+          <SkeletonChart />
+        </div>
       </div>
     );
   }
 
+  if (error || !dashboardData) {
+    return <ApiErrorState error={error || { message: 'Dashboard response was empty.' }} onRetry={refetch} title="Dashboard unavailable" />;
+  }
+
+  // Prepare chart data from statusBreakdown
+  const statusChartData = Object.entries(dashboardData.statusBreakdown || {}).map(([name, value]) => ({
+    name: name.replace('_', ' '),
+    value,
+  }));
+
   return (
-    <div>
+    <div className="content-fade-in" style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
       {/* Top Banner & Scope */}
       <div
         style={{
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'flex-start',
-          marginBottom: '1.5rem',
           flexWrap: 'wrap',
           gap: '1rem',
         }}
       >
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.25rem' }}>
-            <h1 style={{ fontSize: '1.5rem', fontWeight: 700, color: 'var(--color-text-primary)' }}>
+            <h1 style={{ fontSize: '1.625rem', fontWeight: 800, color: 'var(--color-text-primary)', letterSpacing: '-0.02em' }}>
               {dashboardData.title}
             </h1>
           </div>
@@ -69,7 +117,7 @@ export function DashboardPage() {
           </p>
         </div>
 
-        <div style={{ display: 'flex', gap: '0.5rem' }}>
+        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
           <NavLink to="/equipment" className="btn btn-secondary btn-sm">
             <Truck size={14} />
             <span>Equipment Master</span>
@@ -82,15 +130,15 @@ export function DashboardPage() {
       </div>
 
       {/* KPI Cards Grid */}
-      <div className="grid-cols-4" style={{ marginBottom: '1.5rem' }}>
+      <div className="grid-cols-4">
         {dashboardData.kpis?.map((kpi) => (
-          <div key={kpi.id} className="kpi-card">
+          <div key={kpi.id} className="kpi-card" style={{ transition: 'transform 0.15s ease, box-shadow 0.15s ease' }}>
             <div className="kpi-title">{kpi.title}</div>
-            <div className="kpi-value">{kpi.value}</div>
+            <div className="kpi-value">{displayMetric(kpi.value)}</div>
             <div className="kpi-subtext">
               <span>{kpi.subtext}</span>
               {kpi.trend && (
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem', marginTop: '0.25rem', fontWeight: 600, color: 'var(--color-primary)' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem', marginTop: '0.375rem', fontWeight: 600, color: 'var(--color-primary)' }}>
                   <TrendingUp size={12} />
                   <span>{kpi.trend}</span>
                 </div>
@@ -99,31 +147,53 @@ export function DashboardPage() {
           </div>
         ))}
       </div>
+      {dashboardData.allocationSummary && <div className="card"><h2>Fleet availability as of {dashboardData.allocationSummary.evaluatedOn} ({dashboardData.allocationSummary.timezone})</h2><p>Available: {dashboardData.allocationSummary.available} · Allocated: {dashboardData.allocationSummary.allocated} · Deployed: {dashboardData.allocationSummary.deployed} · Maintenance: {dashboardData.allocationSummary.maintenance} · Other unavailable: {dashboardData.allocationSummary.unavailable}</p><p>Future reservations: {dashboardData.allocationSummary.futureReserved} · Pending requests: {dashboardData.allocationSummary.pendingAllocations} · Verified idle: unavailable</p></div>}
 
-      {/* Role-Specific Sections */}
+      {/* ==========================================================================
+         ROLE-SPECIFIC UNIQUE DASHBOARDS & CHARTS
+         ========================================================================== */}
+
+      {/* 1. ADMINISTRATOR DASHBOARD */}
+      {role === HUMAN_ROLES.ADMINISTRATOR && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+          <div className="grid-cols-2">
+            <div className="card">
+              <div className="card-header">
+                <h2 className="card-title">Fleet Status Distribution</h2>
+                <ShieldCheck size={18} style={{ color: 'var(--color-primary)' }} />
+              </div>
+              <div style={{ height: '260px', width: '100%' }}>
+                {statusChartData.length ? <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={statusChartData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" />
+                    <XAxis dataKey="name" stroke="var(--color-text-muted)" fontSize={11} />
+                    <YAxis stroke="var(--color-text-muted)" fontSize={11} />
+                    <Tooltip contentStyle={{ backgroundColor: 'var(--color-surface)', borderColor: 'var(--color-border)', borderRadius: 'var(--radius-md)' }} />
+                    <Bar dataKey="value" fill="var(--color-primary)" radius={[4, 4, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer> : <p>Fleet status data unavailable.</p>}
+              </div>
+            </div>
+
+            <div className="card">
+              <div className="card-header"><h2 className="card-title">System status</h2></div>
+              <p>Detailed system health is unavailable on this dashboard.</p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 2. PROJECT DIRECTOR DASHBOARD */}
       {role === HUMAN_ROLES.PROJECT_DIRECTOR && (
-        <div className="grid-cols-2" style={{ marginBottom: '1.5rem' }}>
-          {/* Status Breakdown */}
+        <div className="grid-cols-2">
           <div className="card">
             <div className="card-header">
-              <h2 className="card-title">Fleet Operational Status Breakdown</h2>
-              <NavLink to="/equipment" className="btn btn-ghost btn-sm">
-                View All <ArrowRight size={14} />
-              </NavLink>
+              <h2 className="card-title">Cross-Project Fleet Distribution</h2>
+              <Building2 size={18} style={{ color: 'var(--color-primary)' }} />
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
               {Object.entries(dashboardData.statusBreakdown || {}).map(([st, count]) => (
-                <div
-                  key={st}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    padding: '0.5rem 0.75rem',
-                    borderRadius: 'var(--radius-md)',
-                    backgroundColor: 'var(--color-surface-hover)',
-                  }}
-                >
+                <div key={st} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.625rem 0.875rem', borderRadius: 'var(--radius-md)', backgroundColor: 'var(--color-surface-hover)' }}>
                   <StatusBadge status={st} />
                   <span style={{ fontWeight: 700, fontSize: '0.9375rem' }}>{count} unit(s)</span>
                 </div>
@@ -131,38 +201,64 @@ export function DashboardPage() {
             </div>
           </div>
 
-          {/* Actionable Alerts & 250h PM Monitoring */}
           <div className="card">
             <div className="card-header">
-              <h2 className="card-title">250h Maintenance & Idle Alerts</h2>
-              <NavLink to="/notifications" className="btn btn-ghost btn-sm">
-                Alerts Center <ArrowRight size={14} />
-              </NavLink>
+              <h2 className="card-title">Management Decision Queue & Alerts</h2>
+              <AlertTriangle size={18} style={{ color: 'var(--color-accent)' }} />
+            </div>
+            <NavLink to="/allocations">{dashboardData.allocationSummary ? `${dashboardData.allocationSummary.pendingAllocations} pending allocation requests` : 'Allocation requests unavailable'}</NavLink>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', maxHeight: '280px', overflowY: 'auto' }}>
+              {dashboardData.actionableAlerts?.length === 0 ? (
+                <p style={{ color: 'var(--color-text-muted)', fontSize: '0.875rem', textAlign: 'center', padding: '2rem' }}>No pending bottlenecks or urgent alerts.</p>
+              ) : (
+                dashboardData.actionableAlerts?.map((alert) => (
+                  <div key={alert.id} style={{ padding: '0.75rem', borderRadius: 'var(--radius-md)', borderLeft: '4px solid var(--color-priority-urgent)', backgroundColor: 'var(--color-surface-hover)' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.25rem' }}>
+                      <span style={{ fontWeight: 700, fontSize: '0.8125rem' }}>{alert.equipmentCode}</span>
+                      <span style={{ fontSize: '0.7rem', fontWeight: 600, color: 'var(--color-priority-urgent)' }}>{alert.severity}</span>
+                    </div>
+                    <p style={{ fontSize: '0.8125rem', color: 'var(--color-text-secondary)' }}>{alert.text}</p>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 3. PROJECT MANAGER DASHBOARD */}
+      {role === HUMAN_ROLES.PROJECT_MANAGER && (
+        <div className="grid-cols-2">
+          <div className="card">
+            <div className="card-header">
+              <h2 className="card-title">Assigned Projects & Allocation Status</h2>
+              <Building2 size={18} style={{ color: 'var(--color-primary)' }} />
+            </div>
+            <p style={{ fontSize: '0.875rem', color: 'var(--color-text-secondary)', marginBottom: '1rem' }}>
+              Managing equipment allocation, deployment requests, and availability across assigned project sites.
+            </p>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+              <div style={{ padding: '0.75rem', backgroundColor: 'var(--color-surface-hover)', borderRadius: 'var(--radius-md)', display: 'flex', justifyContent: 'space-between' }}>
+                <span style={{ fontSize: '0.875rem', fontWeight: 600 }}>Active Project Scope</span>
+                <span style={{ fontSize: '0.875rem', color: 'var(--color-primary)', fontWeight: 700 }}>Project Scope Enforced</span>
+              </div>
+              <div style={{ padding: '0.75rem', backgroundColor: 'var(--color-surface-hover)', borderRadius: 'var(--radius-md)', display: 'flex', justifyContent: 'space-between' }}>
+                <span style={{ fontSize: '0.875rem', fontWeight: 600 }}>Pending Allocation Requests</span>
+                <span style={{ fontSize: '0.875rem', fontWeight: 700 }}>{dashboardData.allocationSummary ? `${dashboardData.allocationSummary.pendingAllocations} Pending` : 'Unavailable'}</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="card">
+            <div className="card-header">
+              <h2 className="card-title">Idle & Available Equipment Pool</h2>
+              <Truck size={18} style={{ color: 'var(--color-primary)' }} />
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-              {dashboardData.actionableAlerts?.map((alert) => (
-                <div
-                  key={alert.id}
-                  style={{
-                    padding: '0.75rem',
-                    borderRadius: 'var(--radius-md)',
-                    borderLeft: `4px solid ${
-                      alert.severity === 'HIGH'
-                        ? 'var(--color-priority-urgent)'
-                        : alert.severity === 'MEDIUM'
-                        ? 'var(--color-priority-high)'
-                        : 'var(--color-priority-normal)'
-                    }`,
-                    backgroundColor: 'var(--color-surface-hover)',
-                  }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.25rem' }}>
-                    <span style={{ fontWeight: 700, fontSize: '0.8125rem' }}>{alert.equipmentCode}</span>
-                    <span style={{ fontSize: '0.7rem', fontWeight: 600, color: 'var(--color-text-muted)' }}>
-                      Severity: {alert.severity}
-                    </span>
-                  </div>
-                  <p style={{ fontSize: '0.8125rem', color: 'var(--color-text-secondary)' }}>{alert.text}</p>
+              {dashboardData.actionableAlerts?.slice(0, 4).map((alert) => (
+                <div key={alert.id} style={{ padding: '0.625rem 0.875rem', borderRadius: 'var(--radius-md)', backgroundColor: 'var(--color-surface-hover)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span style={{ fontSize: '0.8125rem', fontWeight: 600 }}>{alert.equipmentCode}</span>
+                  <span style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>{alert.text}</span>
                 </div>
               ))}
             </div>
@@ -170,32 +266,109 @@ export function DashboardPage() {
         </div>
       )}
 
-      {/* Administrator System Health Details */}
-      {role === HUMAN_ROLES.ADMINISTRATOR && dashboardData.systemHealth && (
-        <div className="card" style={{ marginBottom: '1.5rem' }}>
-          <div className="card-header">
-            <h2 className="card-title">Enterprise System Health & Invariants</h2>
-            <span style={{ fontSize: '0.75rem', color: 'var(--color-status-available-text)', fontWeight: 600 }}>
-              ● All Subsystems Operational
-            </span>
+      {/* 4. SITE SUPERVISOR DASHBOARD */}
+      {role === HUMAN_ROLES.SITE_SUPERVISOR && (
+        <div className="grid-cols-2">
+          <div className="card">
+            <div className="card-header">
+              <h2 className="card-title">Daily Operating-Hour Submissions</h2>
+              <Clock size={18} style={{ color: 'var(--color-primary)' }} />
+            </div>
+            <p style={{ fontSize: '0.875rem', color: 'var(--color-text-secondary)', marginBottom: '1.25rem' }}>
+              Record daily meter readings for site equipment. Verified readings update official utilization metrics.
+            </p>
+            <NavLink to="/operating-hours" className="btn btn-primary" style={{ width: '100%', justifyContent: 'center' }}>
+              <span>Submit Operating Hours Register</span>
+              <ArrowRight size={16} />
+            </NavLink>
           </div>
-          <div className="grid-cols-4">
-            <div style={{ padding: '0.75rem', backgroundColor: 'var(--color-surface-hover)', borderRadius: 'var(--radius-md)' }}>
-              <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>API Base & Protocol</div>
-              <div style={{ fontWeight: 600, marginTop: '0.25rem' }}>/api/v1 (RESTful)</div>
+
+          <div className="card">
+            <div className="card-header">
+              <h2 className="card-title">Site Equipment Availability</h2>
+              <Truck size={18} style={{ color: 'var(--color-primary)' }} />
             </div>
-            <div style={{ padding: '0.75rem', backgroundColor: 'var(--color-surface-hover)', borderRadius: 'var(--radius-md)' }}>
-              <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>Session Security</div>
-              <div style={{ fontWeight: 600, marginTop: '0.25rem' }}>{dashboardData.systemHealth.sessionSecurity}</div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+              {Object.entries(dashboardData.statusBreakdown || {}).map(([st, count]) => (
+                <div key={st} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.5rem 0.75rem', borderRadius: 'var(--radius-md)', backgroundColor: 'var(--color-surface-hover)' }}>
+                  <StatusBadge status={st} />
+                  <span style={{ fontWeight: 700, fontSize: '0.875rem' }}>{count} unit(s)</span>
+                </div>
+              ))}
             </div>
-            <div style={{ padding: '0.75rem', backgroundColor: 'var(--color-surface-hover)', borderRadius: 'var(--radius-md)' }}>
-              <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>Database Layer</div>
-              <div style={{ fontWeight: 600, marginTop: '0.25rem' }}>{dashboardData.systemHealth.database}</div>
+          </div>
+        </div>
+      )}
+
+      {/* 5. MAINTENANCE ENGINEER DASHBOARD */}
+      {role === HUMAN_ROLES.MAINTENANCE_ENGINEER && (
+        <div className="grid-cols-2">
+          <div className="card">
+            <div className="card-header">
+              <h2 className="card-title">250h Preventive Maintenance Due & Overdue</h2>
+              <Wrench size={18} style={{ color: 'var(--color-primary)' }} />
             </div>
-            <div style={{ padding: '0.75rem', backgroundColor: 'var(--color-surface-hover)', borderRadius: 'var(--radius-md)' }}>
-              <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>Daily Backup</div>
-              <div style={{ fontWeight: 600, marginTop: '0.25rem' }}>Scheduled 03:00 UTC</div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', maxHeight: '280px', overflowY: 'auto' }}>
+              {dashboardData.actionableAlerts?.length === 0 ? (
+                <p style={{ color: 'var(--color-text-muted)', fontSize: '0.875rem', textAlign: 'center', padding: '2rem' }}>No actionable alerts returned.</p>
+              ) : (
+                dashboardData.actionableAlerts?.map((alert) => (
+                  <div key={alert.id} style={{ padding: '0.75rem', borderRadius: 'var(--radius-md)', borderLeft: '4px solid var(--color-priority-urgent)', backgroundColor: 'var(--color-surface-hover)' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.25rem' }}>
+                      <span style={{ fontWeight: 700, fontSize: '0.8125rem' }}>{alert.equipmentCode}</span>
+                      <span style={{ fontSize: '0.7rem', fontWeight: 600, color: 'var(--color-priority-urgent)' }}>{alert.severity}</span>
+                    </div>
+                    <p style={{ fontSize: '0.8125rem', color: 'var(--color-text-secondary)' }}>{alert.text}</p>
+                  </div>
+                ))
+              )}
             </div>
+          </div>
+
+          <div className="card">
+            <div className="card-header">
+              <h2 className="card-title">Work Order & Verification Queue</h2>
+              <Clock size={18} style={{ color: 'var(--color-primary)' }} />
+            </div>
+            <p style={{ fontSize: '0.875rem', color: 'var(--color-text-secondary)', marginBottom: '1.25rem' }}>
+              Manage preventive maintenance work orders, tasks, parts, and verify submitted operating hour readings.
+            </p>
+            <div style={{ display: 'flex', gap: '0.75rem' }}>
+              <NavLink to="/maintenance" className="btn btn-primary" style={{ flex: 1, justifyContent: 'center' }}>
+                Open Work Orders
+              </NavLink>
+              <NavLink to="/operating-hours" className="btn btn-secondary" style={{ flex: 1, justifyContent: 'center' }}>
+                Verify Readings
+              </NavLink>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 6. MANAGEMENT DASHBOARD */}
+      {role === HUMAN_ROLES.MANAGEMENT && (
+        <div className="grid-cols-2">
+          <div className="card">
+            <div className="card-header">
+              <h2 className="card-title">Fleet Status Distribution</h2>
+              <TrendingUp size={18} style={{ color: 'var(--color-primary)' }} />
+            </div>
+            <div style={{ height: '240px', width: '100%' }}>
+              {statusChartData.length ? <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={statusChartData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" />
+                  <XAxis dataKey="name" stroke="var(--color-text-muted)" fontSize={11} />
+                  <YAxis stroke="var(--color-text-muted)" fontSize={11} />
+                  <Tooltip contentStyle={{ backgroundColor: 'var(--color-surface)', borderColor: 'var(--color-border)', borderRadius: 'var(--radius-md)' }} />
+                  <Bar dataKey="value" fill="var(--color-primary)" radius={[4, 4, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer> : <p>Fleet status data unavailable.</p>}
+            </div>
+          </div>
+
+          <div className="card">
+            <div className="card-header"><h2 className="card-title">Strategic Operational Insights</h2></div>
+            <p>Deployment and maintenance insights are unavailable on this dashboard.</p>
           </div>
         </div>
       )}
@@ -204,7 +377,7 @@ export function DashboardPage() {
       <div className="card">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
           <div>
-            <div style={{ fontWeight: 600, fontSize: '0.9375rem' }}>Astrak Core Workflow Integrity</div>
+            <div style={{ fontWeight: 600, fontSize: '0.9375rem' }}>Astrak Enterprise Workflow Integrity</div>
             <p style={{ fontSize: '0.8125rem', color: 'var(--color-text-secondary)', marginTop: '0.125rem' }}>
               Visibility → Requirement Planning → Deployment → Utilization → Movement Tracking → Maintenance Monitoring → Redeployment
             </p>
@@ -215,6 +388,7 @@ export function DashboardPage() {
               <span>Ask AI Assistant</span>
             </NavLink>
             <NavLink to="/reports" className="btn btn-secondary btn-sm">
+              <FileText size={14} />
               <span>Generate Audit Report</span>
             </NavLink>
           </div>

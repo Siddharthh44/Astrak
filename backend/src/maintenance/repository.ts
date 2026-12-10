@@ -23,4 +23,9 @@ export interface WorkOrderRepository {
   updateTask(actor: Actor, workOrderId: string, taskId: string, input: Record<string, any>, requestId: string): Promise<any>;
   complete(actor: Actor, workOrderId: string, input: Record<string, any>, requestId: string): Promise<any>;
   verify(actor: Actor, workOrderId: string, decision: 'VERIFY' | 'REJECT', reason: string | null, requestId: string): Promise<any>;
+  listBreakdowns?(actor: Actor, page: number, pageSize: number, filters: { status?: string; severity?: string }, sort: string, order: 'asc' | 'desc'): Promise<{ rows: any[]; total: number }>;
+  findBreakdown?(actor: Actor, breakdownId: string): Promise<any | null>;
+  reportBreakdown?(actor: Actor, input: Record<string, any>, requestId: string): Promise<any>;
+  updateBreakdownStatus?(actor: Actor, breakdownId: string, input: { status: string; reason: string; expectedVersion: number }, requestId: string): Promise<any>;
+  returnBreakdownToService?(actor: Actor, breakdownId: string, input: { returnedAt: Date; condition: string; reason: string }, requestId: string): Promise<any>;
 }

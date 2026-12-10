@@ -1,0 +1,10 @@
+{
+  "target": "127.0.0.1:5433/astrak_phase7b_regression_test",
+  "syntheticOnly": true,
+  "files": 21,
+  "passed": 101,
+  "failed": 0,
+  "skipped": 0,
+  "total": 101,
+  "migrationsApplied": 9
+}

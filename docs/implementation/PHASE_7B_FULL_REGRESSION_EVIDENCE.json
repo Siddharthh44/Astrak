@@ -1,0 +1,40 @@
+{
+  "date": "2026-12-08",
+  "target": "127.0.0.1:5433/astrak_phase7b_regression_test",
+  "syntheticOnly": true,
+  "validation": {
+    "prismaSchema": "passed",
+    "backendBuild": "passed",
+    "localMigrationStatus": "9 of 9 applied; up to date"
+  },
+  "fullRegression": {
+    "testFiles": 34,
+    "passed": 456,
+    "failed": 0,
+    "skipped": 0,
+    "postgresIntegrationFiles": 21,
+    "postgresBackedPassed": 101,
+    "postgresBackedFailed": 0,
+    "postgresBackedSkipped": 0
+  },
+  "separatelyRequestedChecks": {
+    "openApiBehavioralContract": { "files": 1, "passed": 1, "failed": 0, "skipped": 0 },
+    "schemaReadiness": { "files": 1, "passed": 4, "failed": 0, "skipped": 0 },
+    "connectionPolicy": { "files": 1, "passed": 3, "failed": 0, "skipped": 0 },
+    "workerAndSchedulerAdapters": { "files": 4, "passed": 14, "failed": 0, "skipped": 0 },
+    "authenticatedApiSmoke": { "files": 1, "passed": 18, "failed": 0, "skipped": 0 }
+  },
+  "postSuiteWorkerFailurePathFollowUp": {
+    "files": 1,
+    "passed": 4,
+    "failed": 0,
+    "skipped": 0,
+    "note": "The dedicated worker test file was rerun after adding one shutdown-failure case. This follow-up is reported separately and is not added to the full-suite count."
+  },
+  "previousBaseline": {
+    "passing": 435,
+    "focusedPassing": 22,
+    "note": "Prior counts were preserved as separate history and were not added to the final full-regression count."
+  },
+  "remoteDeploymentGate": "closed"
+}

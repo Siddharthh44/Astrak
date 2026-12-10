@@ -1,38 +1,77 @@
+import { AttachmentPanel } from '../../components/ui/AttachmentPanel';
+import { EquipmentOperations } from './EquipmentOperations';
 import React, { useState, useEffect } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { NavLink } from 'react-router-dom';
 import { equipmentApi } from '../../api/equipment.api';
 import { StatusBadge } from '../../components/ui/StatusBadge';
 import { MaintenanceAlert } from '../../components/ui/MaintenanceAlert';
 import { EQUIPMENT_STATUS, EQUIPMENT_STATUS_LABELS } from '../../utils/constants';
 import { getMaintenanceDisplay } from '../../utils/maintenanceCalc';
-import { Search, Filter, Plus, Truck, ArrowUpDown } from 'lucide-react';
+import { Search, Filter, Plus, Clock, Wrench, RefreshCw, AlertCircle, Pencil } from 'lucide-react';
 import { useAuth } from '../../auth/useAuth';
 import { PERMISSIONS } from '../../auth/permissions';
 
 export function EquipmentListPage() {
   const { hasPermission } = useAuth();
-  const [equipmentList, setEquipmentList] = useState([]);
-  const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [selectedStatus, setSelectedStatus] = useState('');
+  const [showCreateForm, setShowCreateForm] = useState(false);
+  const [formError, setFormError] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [form, setForm] = useState({ equipmentCode: '', name: '', type: '', specifications: '{}', currentStatus: 'AVAILABLE', currentProjectId: '', currentSiteId: '', maintenanceIntervalHours: '250' });
+  const [editingId, setEditingId] = useState(null);
 
   useEffect(() => {
-    let isMounted = true;
-    setLoading(true);
-    equipmentApi
-      .getEquipmentList({
-        search: searchTerm,
-        status: selectedStatus || undefined,
-      })
-      .then((res) => {
-        if (isMounted) {
-          setEquipmentList(res.data?.data || []);
-          setLoading(false);
-        }
-      });
-    return () => {
-      isMounted = false;
-    };
-  }, [searchTerm, selectedStatus]);
+    const timer = setTimeout(() => setDebouncedSearch(searchTerm), 300);
+    return () => clearTimeout(timer);
+  }, [searchTerm]);
+  const { data, isFetching: loading, error: queryError, refetch: fetchEquipment } = useQuery({
+    queryKey: ['equipment', 'list', debouncedSearch, selectedStatus],
+    queryFn: () => equipmentApi.getEquipmentList({ q: debouncedSearch || undefined, status: selectedStatus || undefined, page: 1, pageSize: 25 }),
+  });
+  const equipmentList = data?.data?.data || [];
+  const error = queryError && (queryError.response?.data?.error?.message || queryError.message || 'Failed to load equipment list');
+
+  const handleCreate = async (event) => {
+    event.preventDefault();
+    setFormError(null);
+    setSaving(true);
+    try {
+      const specifications = JSON.parse(form.specifications || '{}');
+      if (!specifications || Array.isArray(specifications) || typeof specifications !== 'object' || Object.values(specifications).some(v => v !== null && !['string','number','boolean'].includes(typeof v))) throw new Error('Specifications must be a JSON object with scalar values.');
+      const payload = editingId
+        ? {
+            name: form.name.trim(),
+            ...(form.type.trim() ? {type: form.type.trim()} : {}), specifications,
+            currentProjectId: form.currentProjectId.trim() || null,
+            currentSiteId: form.currentSiteId.trim() || null,
+          }
+        : {
+            equipmentCode: form.equipmentCode.trim(),
+            name: form.name.trim(),
+            ...(form.type.trim() ? {type: form.type.trim()} : {}), specifications,
+            currentStatus: form.currentStatus,
+            currentProjectId: form.currentProjectId.trim() || null,
+            currentSiteId: form.currentSiteId.trim() || null,
+            maintenanceIntervalHours: Number(form.maintenanceIntervalHours),
+          };
+      if (editingId) {
+        await equipmentApi.updateEquipment(editingId, payload);
+      } else {
+        await equipmentApi.createEquipment(payload);
+      }
+      setShowCreateForm(false);
+      setEditingId(null);
+      setForm({ equipmentCode: '', name: '', type: '', specifications: '{}', currentStatus: 'AVAILABLE', currentProjectId: '', currentSiteId: '', maintenanceIntervalHours: '250' });
+      fetchEquipment();
+    } catch (err) {
+      setFormError(err.response?.data?.error?.message || err.message || 'Failed to create equipment');
+    } finally {
+      setSaving(false);
+    }
+  };
 
   return (
     <div>
@@ -56,13 +95,37 @@ export function EquipmentListPage() {
           </p>
         </div>
 
-        {hasPermission(PERMISSIONS.EQUIPMENT_CREATE) && (
-          <button className="btn btn-primary" title="Register New Equipment Unit">
-            <Plus size={16} />
-            <span>Register Equipment</span>
+        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+          {hasPermission(PERMISSIONS.EQUIPMENT_CREATE) && (
+            <button className="btn btn-primary btn-sm" onClick={() => { setFormError(null); setShowCreateForm(true); }}>
+              <Plus size={14} />
+              <span>Register Equipment</span>
+            </button>
+          )}
+          <button className="btn btn-secondary btn-sm" onClick={fetchEquipment} disabled={loading} title="Refresh fleet registry">
+            <RefreshCw size={14} className={loading ? 'spin' : ''} />
+            <span>Refresh</span>
           </button>
-        )}
+          <NavLink to="/operating-hours" className="btn btn-secondary btn-sm">
+            <Clock size={14} />
+            <span>Operating Hours</span>
+          </NavLink>
+          <NavLink to="/maintenance" className="btn btn-primary btn-sm">
+            <Wrench size={14} />
+            <span>250h Maintenance</span>
+          </NavLink>
+        </div>
       </div>
+
+      {error && (
+        <div className="card" style={{ padding: '1rem', marginBottom: '1.25rem', backgroundColor: 'var(--color-status-repair-bg)', border: '1px solid var(--color-status-repair-border)', color: 'var(--color-status-repair-text)', display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+          <AlertCircle size={18} />
+          <span>{error}</span>
+        </div>
+      )}
+
+      <EquipmentOperations />
+      {(hasPermission('attachments.read') || hasPermission('attachments.upload')) && <AttachmentPanel />}
 
       {/* Filter & Search Bar */}
       <div className="card" style={{ marginBottom: '1.25rem', padding: '1rem' }}>
@@ -126,25 +189,26 @@ export function EquipmentListPage() {
           <thead>
             <tr>
               <th>Equipment Code</th>
-              <th>Equipment Name & Model</th>
-              <th>Category & Type</th>
-              <th>Ownership</th>
+              <th>Equipment Name</th>
               <th>Current Location</th>
               <th>Status</th>
               <th>Operating Hours</th>
               <th>250h Preventive Threshold</th>
+              <th>Actions</th>
             </tr>
           </thead>
           <tbody>
             {loading ? (
               <tr>
-                <td colSpan="8" style={{ textAlign: 'center', padding: '2rem', color: 'var(--color-text-muted)' }}>
+                <td colSpan="7" style={{ textAlign: 'center', padding: '2rem', color: 'var(--color-text-muted)' }}>
                   Loading fleet registry...
                 </td>
               </tr>
+            ) : error ? (
+              <tr><td colSpan="7">Equipment records are unavailable.</td></tr>
             ) : equipmentList.length === 0 ? (
               <tr>
-                <td colSpan="8" style={{ textAlign: 'center', padding: '2rem', color: 'var(--color-text-muted)' }}>
+                <td colSpan="7" style={{ textAlign: 'center', padding: '2rem', color: 'var(--color-text-muted)' }}>
                   No equipment records matched the criteria.
                 </td>
               </tr>
@@ -158,28 +222,18 @@ export function EquipmentListPage() {
                     </td>
                     <td>
                       <div style={{ fontWeight: 600 }}>{eq.name}</div>
-                      <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>
-                        {eq.manufacturer} {eq.model}
-                      </div>
                     </td>
                     <td>
-                      <div>{eq.type}</div>
-                      <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>{eq.categoryId}</div>
-                    </td>
-                    <td>
-                      <span style={{ fontSize: '0.75rem', fontWeight: 600 }}>{eq.ownershipType}</span>
-                    </td>
-                    <td>
-                      <div>{eq.currentLocation?.label || 'Central Pool'}</div>
+                      <div>{eq.currentSiteId ? `Site: ${eq.currentSiteId}` : 'Site not assigned'}</div>
                       <span style={{ fontSize: '0.7rem', color: 'var(--color-text-muted)' }}>
-                        Kind: {eq.currentLocation?.kind}
+                        {eq.currentProjectId ? `Project: ${eq.currentProjectId}` : 'Project not assigned'}
                       </span>
                     </td>
                     <td>
                       <StatusBadge status={eq.currentStatus} />
                     </td>
                     <td>
-                      <div style={{ fontWeight: 600 }}>{eq.latestVerifiedHours?.toLocaleString()} hrs</div>
+                      <div style={{ fontWeight: 600 }}>{eq.latestVerifiedHours?.toLocaleString() ?? '—'} hrs</div>
                       <span style={{ fontSize: '0.7rem', color: 'var(--color-text-muted)' }}>Verified meter</span>
                     </td>
                     <td>
@@ -193,6 +247,49 @@ export function EquipmentListPage() {
                         </div>
                       )}
                     </td>
+                    <td>
+                      <div style={{ display: 'flex', gap: '0.375rem' }}>
+                        {hasPermission(PERMISSIONS.EQUIPMENT_UPDATE) && (
+                          <button
+                            className="btn btn-secondary btn-sm"
+                            title="Edit equipment name and location"
+                            style={{ padding: '0.25rem 0.5rem', fontSize: '0.75rem' }}
+                            onClick={() => {
+                              setEditingId(eq.id);
+                              setForm({ equipmentCode: eq.equipmentCode || '', name: eq.name || '', type: eq.type || '', specifications: JSON.stringify(eq.specifications || {}), currentStatus: eq.currentStatus || 'AVAILABLE', currentProjectId: eq.currentProjectId || '', currentSiteId: eq.currentSiteId || '', maintenanceIntervalHours: String(eq.maintenanceIntervalHours || 250) });
+                              setFormError(null);
+                              setShowCreateForm(true);
+                            }}
+                          >
+                            <Pencil size={12} />
+                            <span>Edit</span>
+                          </button>
+                        )}
+                        <NavLink
+                          to={`/allocations?equipmentId=${eq.id}`}
+                          className="btn btn-secondary btn-sm"
+                          title="View allocation history"
+                        >Allocation history</NavLink>
+                        <NavLink
+                          to="/operating-hours"
+                          className="btn btn-secondary btn-sm"
+                          title="View and submit operating hours"
+                          style={{ padding: '0.25rem 0.5rem', fontSize: '0.75rem' }}
+                        >
+                          <Clock size={12} />
+                          <span>Hours</span>
+                        </NavLink>
+                        <NavLink
+                          to="/maintenance"
+                          className="btn btn-primary btn-sm"
+                          title="View work orders & 250h threshold"
+                          style={{ padding: '0.25rem 0.5rem', fontSize: '0.75rem' }}
+                        >
+                          <Wrench size={12} />
+                          <span>PM</span>
+                        </NavLink>
+                      </div>
+                    </td>
                   </tr>
                 );
               })
@@ -200,6 +297,29 @@ export function EquipmentListPage() {
           </tbody>
         </table>
       </div>
+
+      {showCreateForm && (
+        <div className="card" style={{ marginTop: '1.25rem', padding: '1.25rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+            <h2 style={{ fontSize: '1.125rem', fontWeight: 700 }}>{editingId ? 'Edit Equipment' : 'Register Equipment'}</h2>
+            <button className="btn btn-secondary btn-sm" onClick={() => setShowCreateForm(false)}>Cancel</button>
+          </div>
+          {formError && <div className="card" style={{ padding: '0.75rem', marginBottom: '1rem', color: 'var(--color-status-repair-text)', backgroundColor: 'var(--color-status-repair-bg)' }}>{formError}</div>}
+          <form onSubmit={handleCreate} style={{ display: 'grid', gap: '0.75rem', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))' }}>
+            {!editingId && <input required placeholder="Equipment code" value={form.equipmentCode} onChange={(e) => setForm({ ...form, equipmentCode: e.target.value })} />}
+            <input placeholder="Equipment type" value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value })} />
+            <label>Specifications (JSON object)<textarea value={form.specifications} onChange={(e) => setForm({ ...form, specifications: e.target.value })} /></label>
+            <input required placeholder="Equipment name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+            {!editingId && <select value={form.currentStatus} onChange={(e) => setForm({ ...form, currentStatus: e.target.value })}>
+              {Object.entries(EQUIPMENT_STATUS_LABELS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+            </select>}
+            <input placeholder="Project ID (optional)" value={form.currentProjectId} onChange={(e) => setForm({ ...form, currentProjectId: e.target.value })} />
+            <input placeholder="Site ID (optional)" value={form.currentSiteId} onChange={(e) => setForm({ ...form, currentSiteId: e.target.value })} />
+            {!editingId && <input type="number" min="0.01" step="0.01" placeholder="Maintenance interval (hours)" value={form.maintenanceIntervalHours} onChange={(e) => setForm({ ...form, maintenanceIntervalHours: e.target.value })} />}
+            <button className="btn btn-primary" type="submit" disabled={saving}>{saving ? 'Saving...' : 'Save Equipment'}</button>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

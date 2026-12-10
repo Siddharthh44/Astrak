@@ -1,47 +1,64 @@
-import { apiClient, USE_MOCK, mockApiResponse } from './client';
-import { mockEquipment } from '../mocks/equipment.mock';
+import { apiClient } from './client';
+
+
+
+
+function supportedPayload(data = {}) {
+  return Object.fromEntries(
+    Object.entries({
+      equipmentCode: data.equipmentCode,
+      name: data.name,
+      categoryId: data.categoryId,
+      type: data.type,
+      specifications: data.specifications,
+      currentStatus: data.currentStatus,
+      currentProjectId: data.currentProjectId,
+      currentSiteId: data.currentSiteId,
+      maintenanceIntervalHours: data.maintenanceIntervalHours,
+    }).filter(([, value]) => value !== undefined)
+  );
+}
 
 export const equipmentApi = {
-  /**
-   * GET /api/v1/equipment
-   * Returns paginated collection with meta: { page, pageSize, total, totalPages }
-   */
   async getEquipmentList(params = {}) {
-    if (USE_MOCK) {
-      let filtered = [...mockEquipment];
-      if (params.status) {
-        filtered = filtered.filter((eq) => eq.currentStatus === params.status);
-      }
-      if (params.search) {
-        const q = params.search.toLowerCase();
-        filtered = filtered.filter(
-          (eq) =>
-            eq.equipmentCode.toLowerCase().includes(q) ||
-            eq.name.toLowerCase().includes(q) ||
-            eq.type.toLowerCase().includes(q)
-        );
-      }
-      return mockApiResponse(filtered, {
-        page: 1,
-        pageSize: 25,
-        total: filtered.length,
-        totalPages: 1,
-      });
-    }
 
-    return apiClient.get('/equipment', { params });
+
+    return apiClient.get('/equipment', {
+      params: {
+        page: params.page,
+        pageSize: params.pageSize,
+        q: params.q,
+        status: params.status,
+        projectId: params.projectId,
+        siteId: params.siteId,
+        sort: params.sort,
+        order: params.order,
+      },
+    });
   },
 
-  /**
-   * GET /api/v1/equipment/{equipmentId}
-   */
   async getEquipmentById(id) {
-    if (USE_MOCK) {
-      const eq = mockEquipment.find((e) => e.id === id);
-      if (!eq) throw new Error('Equipment not found');
-      return mockApiResponse(eq);
-    }
 
     return apiClient.get(`/equipment/${id}`);
+  },
+
+  async createEquipment(data) {
+
+    return apiClient.post('/equipment', supportedPayload(data));
+  },
+
+  async updateEquipment(id, data) {
+    const payload = Object.fromEntries(
+      Object.entries({
+        name: data.name,
+        categoryId: data.categoryId,
+        type: data.type,
+        specifications: data.specifications,
+        currentProjectId: data.currentProjectId,
+        currentSiteId: data.currentSiteId,
+      }).filter(([, value]) => value !== undefined)
+    );
+
+    return apiClient.patch(`/equipment/${id}`, payload);
   },
 };

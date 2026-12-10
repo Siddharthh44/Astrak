@@ -1,12 +1,14 @@
 import React from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from './useAuth';
+import { protectedRouteDecision } from './session-state.js';
 
-export function ProtectedRoute({ children, requiredPermission, requiredRole }) {
-  const { isAuthenticated, isLoading, user, hasPermission } = useAuth();
+export function ProtectedRoute({ children, requiredPermission }) {
+  const { isAuthenticated, isLoading, sessionUnavailable, permissions, reloadSession } = useAuth();
   const location = useLocation();
+  const decision = protectedRouteDecision({ isAuthenticated, isLoading, sessionUnavailable, permissions }, requiredPermission);
 
-  if (isLoading) {
+  if (decision === 'loading') {
     return (
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '100vh' }}>
         <div style={{ textAlign: 'center', color: 'var(--color-text-secondary)' }}>
@@ -17,25 +19,15 @@ export function ProtectedRoute({ children, requiredPermission, requiredRole }) {
     );
   }
 
-  if (!isAuthenticated) {
+  if (decision === 'unavailable') {
+    return <div className="card" role="alert" style={{ maxWidth: 600, margin: '4rem auto', padding: '2rem' }}><h2>Session service unavailable</h2><p>The session could not be checked. Your sign-in state has not been changed.</p><button className="btn btn-primary" onClick={reloadSession}>Retry</button></div>;
+  }
+
+  if (decision === 'unauthenticated') {
     return <Navigate to="/login" state={{ from: location }} replace />;
   }
 
-  if (requiredRole && user.role !== requiredRole) {
-    return (
-      <div style={{ padding: '2rem', textAlign: 'center', maxWidth: '600px', margin: '4rem auto' }} className="card">
-        <h2 style={{ color: 'var(--color-priority-urgent)', marginBottom: '1rem' }}>403 — Access Denied</h2>
-        <p style={{ color: 'var(--color-text-secondary)', marginBottom: '1.5rem' }}>
-          Your current role (<strong>{user.role}</strong>) does not have authorization to view this section.
-        </p>
-        <button className="btn btn-primary" onClick={() => window.history.back()}>
-          Return to Permitted Section
-        </button>
-      </div>
-    );
-  }
-
-  if (requiredPermission && !hasPermission(requiredPermission)) {
+  if (decision === 'forbidden') {
     return (
       <div style={{ padding: '2rem', textAlign: 'center', maxWidth: '600px', margin: '4rem auto' }} className="card">
         <h2 style={{ color: 'var(--color-priority-urgent)', marginBottom: '1rem' }}>403 — Insufficient Permissions</h2>

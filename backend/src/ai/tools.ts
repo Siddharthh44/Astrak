@@ -1,0 +1,262 @@
+import { z } from 'zod';
+import type { PrismaClient } from '@prisma/client';
+import type { AstrakRepository } from '../auth/repository.js';
+import { effectivePermissions } from '../auth/policy.js';
+import type { Actor } from '../http/types.js';
+import { forbidden, notFound } from '../http/errors.js';
+import type { WorkOrderRepository } from '../maintenance/repository.js';
+import { calculateMaintenanceSummary } from '../readings/maintenance.js';
+import { whereScope } from '../requirements/routes.js';
+import type { AITask, AITool, ScopedRecord } from './contracts.js';
+
+const uuid = z.string().uuid();
+const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value);
+const equipmentStatus = z.enum(['AVAILABLE','ALLOCATED','IN_USE','IDLE','UNDER_INSPECTION','UNDER_REPAIR','UNDER_PREVENTIVE_MAINTENANCE','AWAITING_DEPLOYMENT','DECOMMISSIONED','IN_TRANSPORT']);
+const equipmentSearchInput = z.object({ q: z.string().trim().max(100).optional(), status: equipmentStatus.optional(), equipmentId: uuid.optional(), projectId: uuid.optional(), siteId: uuid.optional(), projectIds: z.array(uuid).max(20).optional(), siteIds: z.array(uuid).max(20).optional(), limit: z.number().int().min(1).max(25).default(20) }).strict();
+const equipmentIdInput = z.object({ equipmentId: uuid }).strict();
+const availabilityInput = z.object({ equipmentId: uuid, from: day, through: day }).strict().refine((input) => input.from <= input.through);
+const requirementCandidatesInput = z.object({ requirementId: uuid, candidateLimit: z.number().int().min(1).max(20).default(10) }).strict();
+const workOrderInput = z.object({ workOrderId: uuid }).strict();
+const record = (type: string, id: string | null, facts: ScopedRecord['facts']): ScopedRecord => ({ type, id, facts });
+const stopIfAborted = (signal: AbortSignal) => { if (signal.aborted) throw signal.reason ?? new Error('AI tool request cancelled.'); };
+
+const providerSchema = (required: string[], properties: Record<string, unknown>) => ({ type: 'object', required, properties, additionalProperties: false });
+const idProperty = { type: 'string', format: 'uuid' };
+const dateProperty = { type: 'string', format: 'date' };
+
+function matchesContext(item: { currentProjectId?: string | null; currentSiteId?: string | null }, context: Readonly<Record<string, unknown>>) {
+  if (typeof context.projectId === 'string' && item.currentProjectId !== context.projectId) throw notFound();
+  if (typeof context.siteId === 'string' && item.currentSiteId !== context.siteId) throw notFound();
+  if (Array.isArray(context.projectIds) && context.projectIds.length && !context.projectIds.includes(item.currentProjectId)) throw notFound();
+  if (Array.isArray(context.siteIds) && context.siteIds.length && !context.siteIds.includes(item.currentSiteId)) throw notFound();
+}
+
+async function scopedEquipmentSearch(repository: AstrakRepository, actor: Actor, args: z.infer<typeof equipmentSearchInput>) {
+  const projectIds = args.projectIds?.length ? args.projectIds.filter((id) => !args.projectId || id === args.projectId) : [args.projectId];
+  const siteIds = args.siteIds?.length ? args.siteIds.filter((id) => !args.siteId || id === args.siteId) : [args.siteId];
+  const rows = new Map<string, import('../auth/repository.js').EquipmentDto>();
+  for (const projectId of projectIds) {
+    for (const siteId of siteIds) {
+      await Promise.all([projectId && repository.findProjectInScope(projectId, actor), siteId && repository.findSiteInScope(siteId, actor)]);
+      const page = await repository.listEquipment(actor, 1, args.limit, {
+        q: args.q, status: args.status, ...(projectId ? { projectId } : {}), ...(siteId ? { siteId } : {}),
+      }, 'equipmentCode', 'asc');
+      for (const item of page.rows) rows.set(item.id, item);
+      if (rows.size >= args.limit) return [...rows.values()].slice(0, args.limit);
+    }
+  }
+  return [...rows.values()].slice(0, args.limit);
+}
+
+export type AIToolDependencies = { repository: AstrakRepository; db: PrismaClient; workOrders?: WorkOrderRepository };
+
+export function createAITools({ repository, db, workOrders }: AIToolDependencies): AITool[] {
+  const currentActor = async (actorId: string, permissions: readonly Actor['permissions'][number][]): Promise<Actor> => {
+    const user = await repository.findUserById(actorId);
+    if (!user || user.status !== 'ACTIVE') throw forbidden();
+    const actor: Actor = { id: user.id, role: user.role, status: user.status, permissions: effectivePermissions(user.role, user.grants), projectIds: user.projectIds, siteIds: user.siteIds };
+    if (permissions.some((permission) => !actor.permissions.includes(permission))) throw forbidden();
+    return actor;
+  };
+  const assertFiltersInScope = async (actor: Actor, projectId?: string, siteId?: string) => {
+    if (projectId && !await repository.findProjectInScope(projectId, actor)) throw notFound();
+    if (siteId && !await repository.findSiteInScope(siteId, actor)) throw notFound();
+  };
+  const base = (tool: Omit<AITool, 'readOnly' | 'maxResultBytes' | 'timeoutMs'>): AITool => ({ ...tool, readOnly: true, maxResultBytes: 24_000, timeoutMs: 3_000 });
+  const tools: AITool[] = [
+    base({
+      name: 'equipment.search', description: 'Find equipment within the authenticated user’s current project and site scope. Returns only basic inventory fields.',
+      inputSchema: equipmentSearchInput, providerSchema: providerSchema([], { q: { type: 'string', maxLength: 100 }, status: { type: 'string', enum: ['AVAILABLE','ALLOCATED','IN_USE','IDLE','UNDER_INSPECTION','UNDER_REPAIR','UNDER_PREVENTIVE_MAINTENANCE','AWAITING_DEPLOYMENT','DECOMMISSIONED','IN_TRANSPORT'] }, equipmentId: idProperty, projectId: idProperty, siteId: idProperty, projectIds: { type: 'array', items: idProperty, maxItems: 20 }, siteIds: { type: 'array', items: idProperty, maxItems: 20 }, limit: { type: 'integer', minimum: 1, maximum: 25 } }),
+      requiredPermissions: ['equipment.read'], allowedTasks: ['operations-assistant', 'management-summary', 'idle-redeployment', 'data-quality'],
+      async execute(input, actorId, signal, context) {
+        const args = equipmentSearchInput.parse(input); const actor = await currentActor(actorId, ['ai.use', 'equipment.read']);
+        await assertFiltersInScope(actor, args.projectId, args.siteId);
+        for (const id of args.projectIds ?? []) if (!await repository.findProjectInScope(id, actor)) throw notFound();
+        for (const id of args.siteIds ?? []) if (!await repository.findSiteInScope(id, actor)) throw notFound();
+        stopIfAborted(signal);
+        let rows = await scopedEquipmentSearch(repository, actor, args);
+        if (args.equipmentId) {
+          const detail = await repository.findEquipmentDetail(args.equipmentId, actor);
+          if (!detail) throw notFound();
+          matchesContext(detail, context);
+          rows = rows.filter((item) => item.id === args.equipmentId);
+        }
+        stopIfAborted(signal);
+        return rows.map((item) => record('EQUIPMENT', item.id, {
+          equipmentCode: item.equipmentCode, name: item.name, type: item.type, make: item.make, model: item.model,
+          status: item.currentStatus, projectId: item.currentProjectId, siteId: item.currentSiteId,
+          verifiedHours: item.latestVerifiedHours, lastMaintenanceHours: item.lastMaintenanceHours,
+          maintenanceIntervalHours: item.maintenanceIntervalHours ?? null,
+        }));
+      },
+    }),
+    base({
+      name: 'equipment.detail', description: 'Read one equipment detail record after applying current equipment and resource scope.',
+      inputSchema: equipmentIdInput, providerSchema: providerSchema(['equipmentId'], { equipmentId: idProperty }),
+      requiredPermissions: ['equipment.read'], allowedTasks: ['operations-assistant', 'equipment-insights', 'maintenance-risk', 'maintenance-summary'],
+      async execute(input, actorId, signal, context) {
+        const args = equipmentIdInput.parse(input); const actor = await currentActor(actorId, ['ai.use', 'equipment.read']); stopIfAborted(signal);
+        const item = await repository.findEquipmentDetail(args.equipmentId, actor); if (!item) throw notFound(); matchesContext(item, context); stopIfAborted(signal);
+        return [record('EQUIPMENT', item.id, {
+          equipmentCode: item.equipmentCode, name: item.name, type: item.type, manufacturer: item.manufacturer,
+          make: item.make, model: item.model, status: item.currentStatus, projectId: item.currentProjectId,
+          siteId: item.currentSiteId, verifiedHours: item.latestVerifiedHours, lastMaintenanceHours: item.lastMaintenanceHours,
+          maintenanceIntervalHours: item.maintenanceIntervalHours ?? null,
+        })];
+      },
+    }),
+    base({
+      name: 'equipment.availability', description: 'Check exact date-range availability using Astrak’s current status, confirmed allocations and safety holds.',
+      inputSchema: availabilityInput, providerSchema: providerSchema(['equipmentId', 'from', 'through'], { equipmentId: idProperty, from: dateProperty, through: dateProperty }),
+      requiredPermissions: ['equipment.read', 'allocations.read', 'maintenance.read'], allowedTasks: ['operations-assistant', 'allocation-recommendation', 'idle-redeployment'],
+      async execute(input, actorId, signal, context) {
+        const args = availabilityInput.parse(input); const actor = await currentActor(actorId, ['ai.use', 'equipment.read', 'allocations.read', 'maintenance.read']); stopIfAborted(signal);
+        const equipment = await repository.findEquipmentInScope(args.equipmentId, actor); if (!equipment) throw notFound(); matchesContext(equipment, context);
+        const result = await repository.getEquipmentAvailability(actor, args.equipmentId, new Date(`${args.from}T00:00:00.000Z`), new Date(`${args.through}T00:00:00.000Z`)); stopIfAborted(signal);
+        return [record('EQUIPMENT', args.equipmentId, {
+          available: result.eligible, confirmedAvailable: result.confirmedAvailability, expectedAvailable: result.expectedAvailability,
+          blockingReasons: result.blockingReasons.join('; '),
+        })];
+      },
+    }),
+    base({
+      name: 'maintenance.status', description: 'Read the deterministic verified-hour maintenance calculation for one scoped equipment unit.',
+      inputSchema: equipmentIdInput, providerSchema: providerSchema(['equipmentId'], { equipmentId: idProperty }),
+      requiredPermissions: ['equipment.read', 'maintenance.read'], allowedTasks: ['operations-assistant', 'equipment-insights', 'maintenance-risk', 'management-summary'],
+      async execute(input, actorId, signal, context) {
+        const args = equipmentIdInput.parse(input); const actor = await currentActor(actorId, ['ai.use', 'equipment.read', 'maintenance.read']); stopIfAborted(signal);
+        const item = await repository.findEquipmentInScope(args.equipmentId, actor); if (!item) throw notFound(); matchesContext(item, context);
+        const active = workOrders ? await workOrders.listForEquipment(actor, item.id, 1, 25, 'createdAt', 'desc') : null;
+        const inProgress = Boolean(active?.maintenanceInProgress);
+        const summary = calculateMaintenanceSummary(item, item.upcomingAtOrBelowHours ?? 50, inProgress); stopIfAborted(signal);
+        return [record('EQUIPMENT', item.id, {
+          verifiedHours: summary.currentVerifiedHours, lastMaintenanceHours: summary.lastMaintenanceHours,
+          intervalHours: summary.intervalHours, hoursSinceMaintenance: summary.hoursSinceMaintenance,
+          hoursUntilNextMaintenance: summary.hoursUntilNextMaintenance, nextThreshold: summary.nextThreshold,
+          alertLevel: summary.alertLevel, maintenanceInProgress: summary.maintenanceInProgress,
+        })];
+      },
+    }),
+    base({
+      name: 'readings.verified-history', description: 'Read only verified operating-hour history for one scoped equipment unit.',
+      inputSchema: z.object({ equipmentId: uuid, from: day.optional(), through: day.optional() }).strict(), providerSchema: providerSchema(['equipmentId'], { equipmentId: idProperty, from: dateProperty, through: dateProperty }),
+      requiredPermissions: ['readings.read'], allowedTasks: ['operations-assistant', 'equipment-insights', 'maintenance-risk', 'management-summary'],
+      async execute(input, actorId, signal, context) {
+        const args = z.object({ equipmentId: uuid, from: day.optional(), through: day.optional() }).strict().parse(input); const actor = await currentActor(actorId, ['ai.use', 'readings.read', 'equipment.read']); stopIfAborted(signal);
+        const equipment = await repository.findEquipmentInScope(args.equipmentId, actor); if (!equipment) throw notFound(); matchesContext(equipment, context);
+        const page = await repository.listReadings(args.equipmentId, actor, 1, 25, { status: 'VERIFIED', ...(args.from ? { from: new Date(`${args.from}T00:00:00.000Z`) } : {}), ...(args.through ? { to: new Date(`${args.through}T23:59:59.999Z`) } : {}) }, 'readAt', 'desc'); stopIfAborted(signal);
+        return page.rows.map((item) => record('HOUR_READING', item.id, {
+          equipmentId: item.equipmentId, readAt: item.readAt.toISOString(), submittedHours: item.submittedHours,
+          deltaHours: item.deltaHours, status: item.status,
+        }));
+      },
+    }),
+    base({
+      name: 'requirements.allocation-candidates', description: 'Return only equipment that exactly matches recorded requirement category, type and specifications and passes the existing availability and safety-hold check. This tool never creates an allocation.',
+      inputSchema: requirementCandidatesInput, providerSchema: providerSchema(['requirementId'], { requirementId: idProperty, candidateLimit: { type: 'integer', minimum: 1, maximum: 20 } }),
+      requiredPermissions: ['requirements.read', 'equipment.read', 'allocations.read', 'maintenance.read'], allowedTasks: ['allocation-recommendation'],
+      async execute(input, actorId, signal, context) {
+        const args = requirementCandidatesInput.parse(input); const actor = await currentActor(actorId, ['ai.use', 'requirements.read', 'equipment.read', 'allocations.read', 'maintenance.read']); stopIfAborted(signal);
+        const requirement = await db.requirement.findFirst({ where: { AND: [whereScope(actor), { id: args.requirementId }] } });
+        if (!requirement) throw notFound();
+        if (typeof context.projectId === 'string' && context.projectId !== requirement.projectId) throw notFound();
+        if (typeof context.siteId === 'string' && context.siteId !== requirement.siteId) throw notFound();
+        const requirementRecord = record('REQUIREMENT', requirement.id, { equipmentType: requirement.equipmentType, categoryId: requirement.categoryId, quantity: requirement.quantity, requiredFrom: requirement.requiredFrom.toISOString().slice(0, 10), requiredThrough: requirement.requiredThrough?.toISOString().slice(0, 10) ?? null, status: requirement.status, requiredCategoryKnown: Boolean(requirement.categoryId), categoryMatchingSupported: true, specificationCriteriaCount: Object.keys((requirement.specifications ?? {}) as Record<string, unknown>).length });
+        const through = requirement.requiredThrough ?? (requirement.expectedDurationDays ? new Date(requirement.requiredFrom.getTime() + (requirement.expectedDurationDays - 1) * 86_400_000) : null);
+        if (!through) return [requirementRecord];
+        const candidates = await repository.listEquipment(actor, 1, 250, {
+          status: 'AVAILABLE', projectId: requirement.projectId, ...(requirement.siteId ? { siteId: requirement.siteId } : {}),
+          ...(requirement.categoryId ? { categoryId: requirement.categoryId } : {}),
+          ...(requirement.equipmentType ? { type: requirement.equipmentType } : {}),
+        }, 'equipmentCode', 'asc');
+        requirementRecord.facts.candidateScanLimit = 250;
+        requirementRecord.facts.candidateScanMayBePartial = candidates.total > candidates.rows.length;
+        const scopedCandidates = candidates.rows;
+        const details = scopedCandidates.length ? await db.equipment.findMany({ where: { id: { in: scopedCandidates.map((item) => item.id) } }, select: { id: true, categoryId: true, specifications: true, type: true } }) : [];
+        const detailById = new Map(details.map((item) => [item.id, item]));
+        const matching = scopedCandidates.filter((item) => {
+          const detail = detailById.get(item.id);
+          if (!detail) return false;
+          if (requirement.categoryId && detail.categoryId !== requirement.categoryId) return false;
+          if (requirement.equipmentType && item.type !== requirement.equipmentType) return false;
+          const expected = requirement.specifications as Record<string, unknown> | null;
+          const actual = detail.specifications as Record<string, unknown> | null;
+          return Object.entries(expected ?? {}).every(([key, value]) => (actual ?? {})[key] === value);
+        });
+        const eligible: ScopedRecord[] = [requirementRecord];
+        for (const item of matching) {
+          stopIfAborted(signal);
+          if (item.currentProjectId !== requirement.projectId || (requirement.siteId && item.currentSiteId !== requirement.siteId)) continue;
+          const availability = await repository.getEquipmentAvailability(actor, item.id, requirement.requiredFrom, through);
+          if (!availability.eligible) continue;
+          eligible.push(record('EQUIPMENT', item.id, {
+            equipmentCode: item.equipmentCode, name: item.name, categoryId: item.categoryId, type: item.type,
+            projectId: item.currentProjectId, siteId: item.currentSiteId,
+            availableForRequestedPeriod: true,
+            reason: 'Exact recorded category/type/specification match; existing allocation and safety checks passed.',
+          }));
+          if (eligible.length - 1 >= args.candidateLimit) break;
+        }
+        stopIfAborted(signal); return eligible;
+      },
+    }),
+    base({
+      name: 'maintenance.work-order-summary', description: 'Read a scoped work-order state and task summary. Free-form notes and attachment contents are excluded.',
+      inputSchema: workOrderInput, providerSchema: providerSchema(['workOrderId'], { workOrderId: idProperty }),
+      requiredPermissions: ['maintenance.read'], allowedTasks: ['operations-assistant', 'maintenance-risk', 'maintenance-summary'],
+      async execute(input, actorId, signal, context) {
+        if (!workOrders) return [];
+        const args = workOrderInput.parse(input); const actor = await currentActor(actorId, ['ai.use', 'maintenance.read']); stopIfAborted(signal);
+        const item = await workOrders.findDetail(actor, args.workOrderId); if (!item) throw notFound(); matchesContext({ currentProjectId: item.projectId, currentSiteId: item.siteId }, context); stopIfAborted(signal);
+        const equipmentId = item.equipmentId as string;
+        const summary = record('WORK_ORDER', item.id, {
+          equipmentId, status: item.status, type: item.type, safetyHold: item.safetyHold,
+          scheduledAt: item.scheduledAt?.toISOString?.() ?? null, startedAt: item.startedAt?.toISOString?.() ?? null,
+          completedAt: item.completedAt?.toISOString?.() ?? null,
+          tasks: (item.tasks ?? []).slice(0, 20).map((task: any) => ({ id: task.id, status: task.status, sequence: task.sequence })),
+        } as unknown as ScopedRecord['facts']);
+        return [summary];
+      },
+    }),
+    base({
+      name: 'data-quality.equipment-gaps', description: 'Identify scoped equipment with missing verified-hour evidence or a recorded site/project mismatch. These are review flags, not confirmed business errors.',
+      inputSchema: equipmentSearchInput, providerSchema: providerSchema([], { q: { type: 'string', maxLength: 100 }, status: { type: 'string', enum: ['AVAILABLE','ALLOCATED','IN_USE','IDLE','UNDER_INSPECTION','UNDER_REPAIR','UNDER_PREVENTIVE_MAINTENANCE','AWAITING_DEPLOYMENT','DECOMMISSIONED','IN_TRANSPORT'] }, equipmentId: idProperty, projectId: idProperty, siteId: idProperty, projectIds: { type: 'array', items: idProperty, maxItems: 20 }, siteIds: { type: 'array', items: idProperty, maxItems: 20 }, limit: { type: 'integer', minimum: 1, maximum: 25 } }),
+      requiredPermissions: ['equipment.read', 'readings.read'], allowedTasks: ['data-quality'],
+      async execute(input, actorId, signal, context) {
+        const args = equipmentSearchInput.parse(input); const actor = await currentActor(actorId, ['ai.use', 'equipment.read', 'readings.read']);
+        await assertFiltersInScope(actor, args.projectId, args.siteId);
+        for (const id of args.projectIds ?? []) if (!await repository.findProjectInScope(id, actor)) throw notFound();
+        for (const id of args.siteIds ?? []) if (!await repository.findSiteInScope(id, actor)) throw notFound();
+        stopIfAborted(signal);
+        let rows = await scopedEquipmentSearch(repository, actor, args);
+        if (args.equipmentId) {
+          const detail = await repository.findEquipmentDetail(args.equipmentId, actor);
+          if (!detail) throw notFound();
+          matchesContext(detail, context);
+          rows = rows.filter((item) => item.id === args.equipmentId);
+        }
+        const siteIds = [...new Set(rows.map((item) => item.currentSiteId).filter((id): id is string => Boolean(id)))];
+        const sites = siteIds.length ? await db.site.findMany({ where: { id: { in: siteIds } }, select: { id: true, projectId: true } }) : [];
+        const siteProject = new Map(sites.map((site) => [site.id, site.projectId]));
+        return rows.flatMap((item) => {
+          const issues: string[] = [];
+          if (item.latestVerifiedHours === null) issues.push('MISSING_VERIFIED_HOUR_BASELINE');
+          if (item.currentSiteId && siteProject.get(item.currentSiteId) !== item.currentProjectId) issues.push('SITE_PROJECT_MISMATCH');
+          return issues.length ? [record('EQUIPMENT', item.id, { equipmentCode: item.equipmentCode, issueCodes: issues.join(','), reviewRequired: true })] : [];
+        });
+      },
+    }),
+  ];
+  return tools;
+}
+
+export const allowedToolsByTask: Record<AITask, readonly string[]> = {
+  'operations-assistant': ['equipment.search', 'equipment.detail', 'equipment.availability', 'maintenance.status', 'readings.verified-history', 'maintenance.work-order-summary'],
+  'management-summary': ['equipment.search', 'maintenance.status', 'readings.verified-history'],
+  'maintenance-risk': ['equipment.detail', 'maintenance.status', 'readings.verified-history', 'maintenance.work-order-summary'],
+  'idle-redeployment': ['equipment.search', 'equipment.availability'],
+  'data-quality': ['data-quality.equipment-gaps'],
+  'allocation-recommendation': ['requirements.allocation-candidates'],
+  'maintenance-summary': ['equipment.detail', 'maintenance.work-order-summary'],
+  'equipment-insights': ['equipment.detail', 'maintenance.status', 'readings.verified-history'],
+};

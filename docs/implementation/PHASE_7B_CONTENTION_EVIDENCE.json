@@ -1,0 +1,17 @@
+{
+  "target": "127.0.0.1:5433/astrak_phase7b_regression_test",
+  "syntheticOnly": true,
+  "lockAcquisition": "ACCESS EXCLUSIVE lock on the synthetic users table; original pending migrations applied unchanged.",
+  "timeoutBehavior": "150ms ACCESS EXCLUSIVE lock probe failed while a synthetic ACCESS EXCLUSIVE users-table lock was held; transaction rolled back and migrations continued unchanged.",
+  "migrationWaitObserved": true,
+  "migrationExitCode": 0,
+  "migrationElapsedMs": 4179,
+  "pendingMigrationMs": 4179,
+  "concurrentReadWaitMs": 612,
+  "concurrentWriteWaitMs": 828,
+  "lockTimeoutMs": 1500,
+  "limitations": [
+    "Single local PostgreSQL 19 instance and one synthetic row.",
+    "No production data, provider topology, multi-replica load or guaranteed deployment window represented."
+  ]
+}

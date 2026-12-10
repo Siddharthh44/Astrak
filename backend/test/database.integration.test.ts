@@ -8,19 +8,27 @@ import { PrismaAstrakRepository } from '../src/db/prisma-repository.js';
 import { env } from '../src/config/env.js';
 import { sha256 } from '../src/auth/crypto.js';
 import { PrismaWorkOrderRepository } from '../src/maintenance/prisma-work-order-repository.js';
+import { readDatabaseTestConfig } from './helpers/database-safety.js';
 
-const databaseIntegrationEnabled = process.env.ASTRAK_DB_INTEGRATION === 'true';
-if (databaseIntegrationEnabled) {
-  if (process.env.NODE_ENV === 'production') throw new Error('Database smoke tests are disabled in production.');
-  if (!process.env.ASTRAK_SEED_PASSWORD || process.env.ASTRAK_SEED_PASSWORD.length < 12) {
-    throw new Error('Set a synthetic ASTRAK_SEED_PASSWORD of at least 12 characters.');
-  }
-  const configuredDatabaseUrl = new URL(process.env.DATABASE_URL ?? '');
-  const configuredDatabaseName = decodeURIComponent(configuredDatabaseUrl.pathname.replace(/^\/+/, ''));
-  if (!['127.0.0.1', 'localhost', '::1'].includes(configuredDatabaseUrl.hostname) || !/(test|smoke)/i.test(configuredDatabaseName)) {
-    throw new Error('Database smoke tests require a loopback PostgreSQL database whose name includes "test" or "smoke".');
-  }
-}
+/**
+ * Destructive Prisma-backed tests are strictly opt-in.
+ *
+ * The gate is evaluated once, before any Prisma client, app, or lifecycle hook is
+ * constructed. When it is not enabled, the suite is `describe.skip` AND no
+ * beforeAll/afterAll hooks are registered, so `npm test` never connects to a
+ * database. When it is enabled, the target URL is validated (loopback host +
+ * test/smoke database name) before a client is created, so a non-loopback or
+ * production URL cannot be reached even if the flag is set incorrectly.
+ */
+const { integrationEnabled, skipReason } = readDatabaseTestConfig();
+
+if (!integrationEnabled) {
+  describe.skip('Prisma-backed Astrak smoke tests (opt-in: set ASTRAK_DB_INTEGRATION=true)', () => {
+    it('is disabled by default', () => {
+      expect(skipReason).toMatch(/ASTRAK_DB_INTEGRATION|NODE_ENV|ASTRAK_SEED_PASSWORD|DATABASE_URL/);
+    });
+  });
+} else {
 
 const projectId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const siteId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
@@ -68,6 +76,8 @@ beforeAll(async () => {
   await db.userSite.deleteMany({ where: { userId: verifierId } });
   await db.userProject.deleteMany({ where: { userId: verifierId } });
   await db.session.deleteMany({ where: { userId: verifierId } });
+  await db.notification.deleteMany({ where: { recipientId: verifierId } });
+  await db.notificationOutbox.deleteMany({ where: { recipientId: verifierId } });
   await db.user.deleteMany({ where: { id: verifierId } });
 
   await db.project.create({ data: { id: outsideProjectId, code: 'DB-OUTSIDE', name: 'Synthetic out-of-scope project', status: 'ACTIVE' } });
@@ -108,6 +118,8 @@ afterAll(async () => {
   await db.session.deleteMany({ where: { userId: verifierId } });
   await db.userSite.deleteMany({ where: { userId: verifierId } });
   await db.userProject.deleteMany({ where: { userId: verifierId } });
+  await db.notification.deleteMany({ where: { recipientId: verifierId } });
+  await db.notificationOutbox.deleteMany({ where: { recipientId: verifierId } });
   await db.user.deleteMany({ where: { id: verifierId } });
   await db.site.deleteMany({ where: { id: outsideSiteId } });
   await db.project.deleteMany({ where: { id: outsideProjectId } });
@@ -115,8 +127,7 @@ afterAll(async () => {
   await db.$disconnect();
 });
 
-const databaseDescribe = databaseIntegrationEnabled ? describe : describe.skip;
-databaseDescribe('Prisma-backed Astrak smoke tests (synthetic local database)', () => {
+describe('Prisma-backed Astrak smoke tests (synthetic local database)', () => {
   it('connects, authenticates with a server-side session, and enforces project/site scope', async () => {
     const ready = await request(app).get('/api/v1/health/ready');
     expect(ready.status).toBe(200);
@@ -301,7 +312,9 @@ databaseDescribe('Prisma-backed Astrak smoke tests (synthetic local database)', 
     expect(await db.auditEvent.count({ where: { resourceId: task.body.data.id, action: 'WORK_ORDER_TASK_CREATED' } })).toBe(1);
     expect(await db.auditEvent.count({ where: { resourceId: task.body.data.id, action: 'WORK_ORDER_TASK_UPDATED' } })).toBe(1);
 
-    const foreign = await request(app).post('/api/v1/work-orders').set('Cookie', directorCookie).set('X-CSRF-Token', directorCsrf)
+    // §4 assigns Director maintenance oversight/read; fixture creation uses admin.
+    const fixtureAdmin = await login('admin@example.test');
+    const foreign = await request(app).post('/api/v1/work-orders').set('Cookie', fixtureAdmin.cookie).set('X-CSRF-Token', fixtureAdmin.csrf)
       .send({ equipmentId: outsideEquipmentId, type: 'INSPECTION', reason: `db-smoke-work-order-${suffix}-outside` });
     expect(foreign.status).toBe(201);
     expect((await request(app).get(`/api/v1/work-orders/${foreign.body.data.id}`).set('Cookie', managerCookie)).status).toBe(404);
@@ -414,3 +427,802 @@ databaseDescribe('Prisma-backed Astrak smoke tests (synthetic local database)', 
     expect(limited.body.error.requestId).toBeTruthy();
   });
 });
+
+describe('Phase 2 database-backed regression tests (real Prisma + PostgreSQL)', () => {
+  const phase2App = createApp({ repository, workOrders, databaseReady: async () => { await db.$queryRaw`SELECT 1`; }, logger: pino({ level: 'silent' }) });
+  const createdEquipmentIds: string[] = [];
+  const createdSiteIds: string[] = [];
+  const createdProjectIds: string[] = [];
+  let adminCookie = '';
+  let adminCsrf = '';
+  let p2EngineerCookie = '';
+  let p2ManagerCookie = '';
+  let p2ManagerCsrf = '';
+  let p2DirectorCookie = '';
+  let p2DirectorCsrf = '';
+
+  async function loginPhase2(email: string) {
+    const response = await request(phase2App).post('/api/v1/auth/login').send({ email, password });
+    expect(response.status).toBe(200);
+    const cookie = response.headers['set-cookie']?.[0]?.split(';')[0] ?? '';
+    const session = await request(phase2App).get('/api/v1/auth/session').set('Cookie', cookie);
+    expect(session.status).toBe(200);
+    return { cookie, csrf: session.body.data.csrfToken as string };
+  }
+
+  beforeAll(async () => {
+    const admin = await loginPhase2('admin@example.test');
+    adminCookie = admin.cookie;
+    adminCsrf = admin.csrf;
+    const eng = await loginPhase2('engineer@example.test');
+    p2EngineerCookie = eng.cookie;
+    const mgr = await loginPhase2('manager@example.test');
+    p2ManagerCookie = mgr.cookie;
+    p2ManagerCsrf = mgr.csrf;
+    const dir = await loginPhase2('director@example.test');
+    p2DirectorCookie = dir.cookie;
+    p2DirectorCsrf = dir.csrf;
+  });
+
+  afterAll(async () => {
+    if (createdEquipmentIds.length) {
+      await db.auditEvent.deleteMany({ where: { resourceType: 'EQUIPMENT', resourceId: { in: createdEquipmentIds } } });
+      await db.equipment.deleteMany({ where: { id: { in: createdEquipmentIds } } });
+    }
+    if (createdSiteIds.length) {
+      await db.auditEvent.deleteMany({ where: { resourceType: 'SITE', resourceId: { in: createdSiteIds } } });
+      await db.userSite.deleteMany({ where: { siteId: { in: createdSiteIds } } });
+      await db.site.deleteMany({ where: { id: { in: createdSiteIds } } });
+    }
+    if (createdProjectIds.length) {
+      await db.auditEvent.deleteMany({ where: { resourceType: 'PROJECT', resourceId: { in: createdProjectIds } } });
+      await db.userProject.deleteMany({ where: { projectId: { in: createdProjectIds } } });
+      await db.project.deleteMany({ where: { id: { in: createdProjectIds } } });
+    }
+  });
+
+  it('persists and retrieves all twelve extended equipment fields and supports nullable/partial PATCH', async () => {
+    const code = `DB-EXT-${Date.now()}`;
+    const serial = `SN-${Date.now()}-A`;
+    const tag = `AT-${Date.now()}-A`;
+    const payload = {
+      equipmentCode: code,
+      name: 'PostgreSQL Extended Excavator',
+      type: 'EXCAVATOR',
+      manufacturer: 'Caterpillar',
+      make: 'CAT',
+      model: '336D',
+      serialNumber: serial,
+      assetTag: tag,
+      ownershipType: 'OWNED',
+      capacity: { value: 36, unit: 'TONNE' },
+      specifications: { boomLengthM: 12.5, turbo: true, notes: null },
+      acquiredOn: '2021-04-12',
+      currentStatus: 'AVAILABLE',
+      currentProjectId: projectId,
+      currentSiteId: siteId,
+      maintenanceIntervalHours: 250,
+      responsibleDepartment: 'Heavy Plant',
+      remarks: 'Persisted in real PostgreSQL',
+    };
+
+    const created = await request(phase2App)
+      .post('/api/v1/equipment')
+      .set('Cookie', p2DirectorCookie)
+      .set('X-CSRF-Token', p2DirectorCsrf)
+      .send(payload);
+    expect(created.status).toBe(201);
+    const id = created.body.data.id as string;
+    createdEquipmentIds.push(id);
+
+    expect(created.body.data).toMatchObject({
+      ...payload,
+      acquiredOn: '2021-04-12',
+    });
+
+    const row = await db.equipment.findUniqueOrThrow({ where: { id } });
+    expect(row.type).toBe('EXCAVATOR');
+    expect(row.manufacturer).toBe('Caterpillar');
+    expect(row.make).toBe('CAT');
+    expect(row.model).toBe('336D');
+    expect(row.serialNumber).toBe(serial);
+    expect(row.assetTag).toBe(tag);
+    expect(row.ownershipType).toBe('OWNED');
+    expect(row.capacity).toEqual({ value: 36, unit: 'TONNE' });
+    expect(row.specifications).toEqual({ boomLengthM: 12.5, turbo: true, notes: null });
+    expect(row.acquiredOn?.toISOString().slice(0, 10)).toBe('2021-04-12');
+    expect(row.responsibleDepartment).toBe('Heavy Plant');
+    expect(row.remarks).toBe('Persisted in real PostgreSQL');
+
+    const detail = await request(phase2App).get(`/api/v1/equipment/${id}`).set('Cookie', p2DirectorCookie);
+    expect(detail.status).toBe(200);
+    expect(detail.body.data).toMatchObject({
+      ...payload,
+      acquiredOn: '2021-04-12',
+    });
+
+    const patched = await request(phase2App)
+      .patch(`/api/v1/equipment/${id}`)
+      .set('Cookie', p2DirectorCookie)
+      .set('X-CSRF-Token', p2DirectorCsrf)
+      .send({
+        manufacturer: 'Komatsu',
+        capacity: null,
+        acquiredOn: '2022-09-01',
+        remarks: null,
+      });
+    expect(patched.status).toBe(200);
+    expect(patched.body.data).toMatchObject({
+      equipmentCode: code,
+      manufacturer: 'Komatsu',
+      capacity: null,
+      acquiredOn: '2022-09-01',
+      remarks: null,
+      serialNumber: serial,
+      assetTag: tag,
+    });
+
+    const createAudit = await db.auditEvent.findMany({ where: { resourceType: 'EQUIPMENT', resourceId: id, action: 'EQUIPMENT_CREATED' } });
+    const updateAudit = await db.auditEvent.findMany({ where: { resourceType: 'EQUIPMENT', resourceId: id, action: 'EQUIPMENT_UPDATED' } });
+    expect(createAudit).toHaveLength(1);
+    expect(updateAudit).toHaveLength(1);
+    expect(updateAudit[0]?.before).toMatchObject({ manufacturer: 'Caterpillar', acquiredOn: '2021-04-12' });
+    expect(updateAudit[0]?.after).toMatchObject({ manufacturer: 'Komatsu', acquiredOn: '2022-09-01', capacity: null, remarks: null });
+  });
+
+  it('allows multiple equipment records with null serialNumber and assetTag while enforcing non-null uniqueness in PostgreSQL', async () => {
+    const ts = Date.now();
+    const min1 = await request(phase2App).post('/api/v1/equipment').set('Cookie', p2DirectorCookie).set('X-CSRF-Token', p2DirectorCsrf).send({
+      equipmentCode: `DB-NULL-1-${ts}`,
+      name: 'Minimal Nullable 1',
+      currentProjectId: projectId,
+    });
+    const min2 = await request(phase2App).post('/api/v1/equipment').set('Cookie', p2DirectorCookie).set('X-CSRF-Token', p2DirectorCsrf).send({
+      equipmentCode: `DB-NULL-2-${ts}`,
+      name: 'Minimal Nullable 2',
+      currentProjectId: projectId,
+    });
+    expect(min1.status).toBe(201);
+    expect(min2.status).toBe(201);
+    createdEquipmentIds.push(min1.body.data.id, min2.body.data.id);
+    expect(min1.body.data.serialNumber).toBeNull();
+    expect(min1.body.data.assetTag).toBeNull();
+
+    const first = await request(phase2App).post('/api/v1/equipment').set('Cookie', p2DirectorCookie).set('X-CSRF-Token', p2DirectorCsrf).send({
+      equipmentCode: `DB-UNIQ-1-${ts}`,
+      name: 'Unique Primary',
+      serialNumber: `SN-UNIQ-${ts}`,
+      assetTag: `AT-UNIQ-${ts}`,
+      currentProjectId: projectId,
+    });
+    expect(first.status).toBe(201);
+    createdEquipmentIds.push(first.body.data.id);
+
+    const dupCode = await request(phase2App).post('/api/v1/equipment').set('Cookie', p2DirectorCookie).set('X-CSRF-Token', p2DirectorCsrf).send({
+      equipmentCode: `DB-UNIQ-1-${ts}`,
+      name: 'Duplicate Code',
+      currentProjectId: projectId,
+    });
+    expect(dupCode.status).toBe(409);
+    expect(dupCode.body.error.code).toBe('DUPLICATE_EQUIPMENT_CODE');
+
+    const dupSerial = await request(phase2App).post('/api/v1/equipment').set('Cookie', p2DirectorCookie).set('X-CSRF-Token', p2DirectorCsrf).send({
+      equipmentCode: `DB-UNIQ-2-${ts}`,
+      name: 'Duplicate Serial',
+      serialNumber: `SN-UNIQ-${ts}`,
+      currentProjectId: projectId,
+    });
+    expect(dupSerial.status).toBe(409);
+    expect(dupSerial.body.error.code).toBe('DUPLICATE_SERIAL_NUMBER');
+
+    const dupAsset = await request(phase2App).post('/api/v1/equipment').set('Cookie', p2DirectorCookie).set('X-CSRF-Token', p2DirectorCsrf).send({
+      equipmentCode: `DB-UNIQ-3-${ts}`,
+      name: 'Duplicate Asset',
+      assetTag: `AT-UNIQ-${ts}`,
+      currentProjectId: projectId,
+    });
+    expect(dupAsset.status).toBe(409);
+    expect(dupAsset.body.error.code).toBe('DUPLICATE_ASSET_TAG');
+
+    // Direct PostgreSQL unique constraint check on serial_number and asset_tag
+    await expect(db.equipment.create({
+      data: { equipmentCode: `DB-RAW-SN-${ts}`, name: 'Raw Serial Dup', serialNumber: `SN-UNIQ-${ts}` },
+    })).rejects.toThrow();
+    await expect(db.equipment.create({
+      data: { equipmentCode: `DB-RAW-AT-${ts}`, name: 'Raw Asset Dup', assetTag: `AT-UNIQ-${ts}` },
+    })).rejects.toThrow();
+
+    // Also reject duplicate serialNumber via PATCH
+    const patchDup = await request(phase2App)
+      .patch(`/api/v1/equipment/${min1.body.data.id}`)
+      .set('Cookie', p2DirectorCookie)
+      .set('X-CSRF-Token', p2DirectorCsrf)
+      .send({ serialNumber: `SN-UNIQ-${ts}` });
+    expect(patchDup.status).toBe(409);
+    expect(patchDup.body.error.code).toBe('DUPLICATE_SERIAL_NUMBER');
+  });
+
+  it('protects immutable/lifecycle equipment fields on PATCH and enforces scope', async () => {
+    const beforeRow = await db.equipment.findUniqueOrThrow({ where: { id: equipmentId } });
+    for (const forbiddenBody of [
+      { currentStatus: 'DECOMMISSIONED' },
+      { latestVerifiedHours: 9999 },
+      { lastMaintenanceHours: 9999 },
+      { equipmentCode: 'HACKED-CODE' },
+      { unknownField: 'bad' },
+    ]) {
+      const res = await request(phase2App)
+        .patch(`/api/v1/equipment/${equipmentId}`)
+        .set('Cookie', p2DirectorCookie)
+        .set('X-CSRF-Token', p2DirectorCsrf)
+        .send(forbiddenBody);
+      expect(res.status).toBe(400);
+      expect(res.body.error.code).toBe('VALIDATION_ERROR');
+    }
+    const afterRow = await db.equipment.findUniqueOrThrow({ where: { id: equipmentId } });
+    expect(afterRow.currentStatus).toBe(beforeRow.currentStatus);
+    expect(afterRow.latestVerifiedHours).toEqual(beforeRow.latestVerifiedHours);
+    expect(afterRow.lastMaintenanceHours).toEqual(beforeRow.lastMaintenanceHours);
+    expect(afterRow.equipmentCode).toBe(beforeRow.equipmentCode);
+
+    // Non-authorized role cannot PATCH equipment
+    const managerDenied = await request(phase2App)
+      .patch(`/api/v1/equipment/${equipmentId}`)
+      .set('Cookie', p2ManagerCookie)
+      .set('X-CSRF-Token', p2ManagerCsrf)
+      .send({ name: 'Unauthorized Rename' });
+    expect(managerDenied.status).toBe(403);
+
+    // Out-of-scope equipment cannot be read by scoped manager
+    const managerOut = await request(phase2App)
+      .get(`/api/v1/equipment/${outsideEquipmentId}`)
+      .set('Cookie', p2ManagerCookie);
+    expect(managerOut.status).toBe(404);
+  });
+
+  it('creates and updates projects and sites with scope enforcement and audit persistence', async () => {
+    const ts = Date.now();
+    const managerUser = await db.user.findUniqueOrThrow({ where: { email: 'manager@example.test' } });
+    const engineerUser = await db.user.findUniqueOrThrow({ where: { email: 'engineer@example.test' } });
+
+    const createdProject = await request(phase2App)
+      .post('/api/v1/projects')
+      .set('Cookie', p2DirectorCookie)
+      .set('X-CSRF-Token', p2DirectorCsrf)
+      .send({
+        code: `PRJ-DB-${ts}`,
+        name: 'DB Regression Project',
+        description: 'Created in real Postgres',
+        location: 'Mumbai Metro Line',
+        startDate: '2026-01-15',
+        expectedEndDate: '2027-06-30',
+        status: 'ACTIVE',
+        managerIds: [managerUser.id],
+        remarks: 'Initial remarks',
+      });
+    expect(createdProject.status).toBe(201);
+    const createdProjId = createdProject.body.data.id as string;
+    createdProjectIds.push(createdProjId);
+    expect(createdProject.body.data).toMatchObject({
+      code: `PRJ-DB-${ts}`,
+      name: 'DB Regression Project',
+      startDate: '2026-01-15',
+      expectedEndDate: '2027-06-30',
+      status: 'ACTIVE',
+      managerIds: [managerUser.id],
+    });
+
+    const dupProject = await request(phase2App)
+      .post('/api/v1/projects')
+      .set('Cookie', p2DirectorCookie)
+      .set('X-CSRF-Token', p2DirectorCsrf)
+      .send({ code: `PRJ-DB-${ts}`, name: 'Duplicate Code Project', status: 'PLANNED' });
+    expect(dupProject.status).toBe(409);
+    expect(dupProject.body.error.code).toBe('DUPLICATE_PROJECT_CODE');
+
+    const updatedProject = await request(phase2App)
+      .patch(`/api/v1/projects/${createdProjId}`)
+      .set('Cookie', p2DirectorCookie)
+      .set('X-CSRF-Token', p2DirectorCsrf)
+      .send({ name: 'DB Regression Project Updated', status: 'ON_HOLD', remarks: 'Updated remarks' });
+    expect(updatedProject.status).toBe(200);
+    expect(updatedProject.body.data).toMatchObject({
+      id: createdProjId,
+      name: 'DB Regression Project Updated',
+      status: 'ON_HOLD',
+      remarks: 'Updated remarks',
+    });
+
+    const createdSite = await request(phase2App)
+      .post(`/api/v1/projects/${createdProjId}/sites`)
+      .set('Cookie', p2DirectorCookie)
+      .set('X-CSRF-Token', p2DirectorCsrf)
+      .send({
+        code: `ST-DB-${ts}`,
+        name: 'DB Regression Site',
+        location: 'Zone A',
+        supervisorIds: [engineerUser.id],
+        status: 'ACTIVE',
+      });
+    expect(createdSite.status).toBe(201);
+    const createdSiteId = createdSite.body.data.id as string;
+    createdSiteIds.push(createdSiteId);
+    expect(createdSite.body.data.projectId).toBe(createdProjId);
+
+    const dupSite = await request(phase2App)
+      .post(`/api/v1/projects/${createdProjId}/sites`)
+      .set('Cookie', p2DirectorCookie)
+      .set('X-CSRF-Token', p2DirectorCsrf)
+      .send({ code: `ST-DB-${ts}`, name: 'Duplicate Site Code', status: 'ACTIVE' });
+    expect(dupSite.status).toBe(409);
+    expect(dupSite.body.error.code).toBe('DUPLICATE_SITE_CODE');
+
+    const siteDetail = await request(phase2App).get(`/api/v1/sites/${createdSiteId}`).set('Cookie', p2DirectorCookie);
+    expect(siteDetail.status).toBe(200);
+    expect(siteDetail.body.data.name).toBe('DB Regression Site');
+
+    const updatedSite = await request(phase2App)
+      .patch(`/api/v1/sites/${createdSiteId}`)
+      .set('Cookie', p2DirectorCookie)
+      .set('X-CSRF-Token', p2DirectorCsrf)
+      .send({ name: 'DB Regression Site Updated', status: 'INACTIVE' });
+    expect(updatedSite.status).toBe(200);
+    expect(updatedSite.body.data).toMatchObject({ id: createdSiteId, name: 'DB Regression Site Updated', status: 'INACTIVE' });
+
+    // Scope enforcement: engineer assigned only to siteId must get 404 for outsideSiteId under same projectId
+    const outOfSiteScope = await request(phase2App).get(`/api/v1/sites/${outsideSiteId}`).set('Cookie', p2EngineerCookie);
+    expect(outOfSiteScope.status).toBe(404);
+
+    // Manager cannot create or update projects/sites without manage permissions
+    const deniedProjectCreate = await request(phase2App)
+      .post('/api/v1/projects')
+      .set('Cookie', p2ManagerCookie)
+      .set('X-CSRF-Token', p2ManagerCsrf)
+      .send({ code: `PRJ-DENY-${ts}`, name: 'Denied', status: 'PLANNED' });
+    expect(deniedProjectCreate.status).toBe(403);
+
+    // Audit events persisted for project and site lifecycle
+    expect(await db.auditEvent.count({ where: { resourceType: 'PROJECT', resourceId: createdProjId, action: 'PROJECT_CREATED' } })).toBe(1);
+    expect(await db.auditEvent.count({ where: { resourceType: 'PROJECT', resourceId: createdProjId, action: 'PROJECT_UPDATED' } })).toBe(1);
+    expect(await db.auditEvent.count({ where: { resourceType: 'SITE', resourceId: createdSiteId, action: 'SITE_CREATED' } })).toBe(1);
+    expect(await db.auditEvent.count({ where: { resourceType: 'SITE', resourceId: createdSiteId, action: 'SITE_UPDATED' } })).toBe(1);
+  });
+
+  it('rolls back equipment, project, and site transactions when audit or relation inserts fail', async () => {
+    const ts = Date.now();
+    const adminUser = await db.user.findUniqueOrThrow({ where: { email: 'admin@example.test' } });
+    const adminActor = { id: adminUser.id, role: 'ADMINISTRATOR' as const, status: 'ACTIVE' as const, permissions: [], projectIds: [], siteIds: [] };
+    const longRequestId = 'x'.repeat(101);
+
+    await expect(repository.createEquipment(adminActor, {
+      equipmentCode: `DB-RB-EQ-${ts}`,
+      name: 'Rollback Equipment',
+    }, longRequestId)).rejects.toThrow();
+    expect(await db.equipment.count({ where: { equipmentCode: `DB-RB-EQ-${ts}` } })).toBe(0);
+
+    await expect(repository.createProject(adminActor, {
+      code: `DB-RB-PRJ-${ts}`,
+      name: 'Rollback Project',
+    }, longRequestId)).rejects.toThrow();
+    expect(await db.project.count({ where: { code: `DB-RB-PRJ-${ts}` } })).toBe(0);
+
+    await expect(repository.createProject(adminActor, {
+      code: `DB-RB-FK-${ts}`,
+      name: 'Rollback FK Project',
+      managerIds: ['00000000-0000-4000-8000-000000000000'],
+    }, `db-smoke-fk-${ts}`)).rejects.toThrow();
+    expect(await db.project.count({ where: { code: `DB-RB-FK-${ts}` } })).toBe(0);
+
+    await expect(repository.createSite(adminActor, projectId, {
+      code: `DB-RB-ST-${ts}`,
+      name: 'Rollback Site',
+    }, longRequestId)).rejects.toThrow();
+    expect(await db.site.count({ where: { projectId, code: `DB-RB-ST-${ts}` } })).toBe(0);
+
+    // Suppress unused variable warning for adminCookie/adminCsrf by performing a quick check
+    const adminSession = await request(phase2App).get('/api/v1/auth/session').set('Cookie', adminCookie).set('X-CSRF-Token', adminCsrf);
+    expect(adminSession.status).toBe(200);
+  });
+});
+
+describe('Phase 4 database-backed regression tests (corrections, meter events, breakdowns, 250h PM)', () => {
+  const phase4App = createApp({ repository, workOrders, databaseReady: async () => { await db.$queryRaw`SELECT 1`; }, logger: pino({ level: 'silent' }) });
+  const createdEquipmentIds: string[] = [];
+  const createdReadingIds: string[] = [];
+  const createdMeterEventIds: string[] = [];
+  const createdBreakdownIds: string[] = [];
+  const createdWorkOrderIds: string[] = [];
+  let p4EngineerCookie = '';
+  let p4EngineerCsrf = '';
+  let p4VerifierCookie = '';
+  let p4VerifierCsrf = '';
+  let p4ManagerCookie = '';
+  let p4ManagerCsrf = '';
+  let p4SupervisorCookie = '';
+  let p4SupervisorCsrf = '';
+  let p4DirectorCookie = '';
+  let p4DirectorCsrf = '';
+
+  async function loginPhase4(email: string) {
+    const response = await request(phase4App).post('/api/v1/auth/login').send({ email, password });
+    expect(response.status).toBe(200);
+    const cookie = response.headers['set-cookie']?.[0]?.split(';')[0] ?? '';
+    const session = await request(phase4App).get('/api/v1/auth/session').set('Cookie', cookie);
+    expect(session.status).toBe(200);
+    return { cookie, csrf: session.body.data.csrfToken as string };
+  }
+
+  beforeAll(async () => {
+    ({ cookie: p4EngineerCookie, csrf: p4EngineerCsrf } = await loginPhase4('engineer@example.test'));
+    ({ cookie: p4VerifierCookie, csrf: p4VerifierCsrf } = await loginPhase4('db-verifier@example.test'));
+    ({ cookie: p4ManagerCookie, csrf: p4ManagerCsrf } = await loginPhase4('manager@example.test'));
+    ({ cookie: p4SupervisorCookie, csrf: p4SupervisorCsrf } = await loginPhase4('supervisor@example.test'));
+    ({ cookie: p4DirectorCookie, csrf: p4DirectorCsrf } = await loginPhase4('director@example.test'));
+  });
+
+  afterAll(async () => {
+    if (createdBreakdownIds.length) {
+      await db.auditEvent.deleteMany({ where: { resourceType: 'BREAKDOWN', resourceId: { in: createdBreakdownIds } } });
+      await db.breakdown.deleteMany({ where: { id: { in: createdBreakdownIds } } });
+    }
+    if (createdWorkOrderIds.length) {
+      await db.auditEvent.deleteMany({ where: { resourceId: { in: createdWorkOrderIds } } });
+      await db.workOrderTask.deleteMany({ where: { workOrderId: { in: createdWorkOrderIds } } });
+      await db.workOrderPart.deleteMany({ where: { workOrderId: { in: createdWorkOrderIds } } });
+      await db.workOrder.deleteMany({ where: { id: { in: createdWorkOrderIds } } });
+    }
+    if (createdMeterEventIds.length) {
+      await db.auditEvent.deleteMany({ where: { resourceType: 'METER_EVENT', resourceId: { in: createdMeterEventIds } } });
+      await db.meterEvent.deleteMany({ where: { id: { in: createdMeterEventIds } } });
+    }
+    if (createdReadingIds.length) {
+      await db.auditEvent.deleteMany({ where: { resourceType: 'HOUR_READING', resourceId: { in: createdReadingIds } } });
+      await db.hourReading.deleteMany({ where: { supersedesReadingId: { in: createdReadingIds } } });
+      await db.hourReading.deleteMany({ where: { id: { in: createdReadingIds } } });
+    }
+    if (createdEquipmentIds.length) {
+      await db.auditEvent.deleteMany({ where: { resourceType: 'EQUIPMENT', resourceId: { in: createdEquipmentIds } } });
+      await db.hourReading.deleteMany({ where: { equipmentId: { in: createdEquipmentIds } } });
+      await db.equipment.deleteMany({ where: { id: { in: createdEquipmentIds } } });
+    }
+  });
+
+  it('corrects submitted and verified hour readings while preserving history and protecting official hours until verified', async () => {
+    const ts = Date.now();
+    const eqRes = await request(phase4App)
+      .post('/api/v1/equipment')
+      .set('Cookie', p4DirectorCookie)
+      .set('X-CSRF-Token', p4DirectorCsrf)
+      .send({
+        equipmentCode: `P4-CORR-${ts}`,
+        name: 'Phase 4 Correction Test Unit',
+        currentStatus: 'AVAILABLE',
+        currentProjectId: projectId,
+        currentSiteId: siteId,
+        maintenanceIntervalHours: 250,
+      });
+    expect(eqRes.status).toBe(201);
+    const eqId = eqRes.body.data.id as string;
+    createdEquipmentIds.push(eqId);
+    await db.equipment.update({ where: { id: eqId }, data: { lastMaintenanceHours: 0 } });
+
+    // 1. Submit & verify baseline reading (100h)
+    const r1 = await request(phase4App)
+      .post(`/api/v1/equipment/${eqId}/hour-readings`)
+      .set('Cookie', p4EngineerCookie)
+      .set('X-CSRF-Token', p4EngineerCsrf)
+      .send({ readAt: '2026-12-01T08:00:00Z', submittedHours: 100, projectId, siteId, source: 'MANUAL', idempotencyKey: `p4-r1-${ts}` });
+    expect(r1.status).toBe(201);
+    createdReadingIds.push(r1.body.data.id);
+
+    const v1 = await request(phase4App)
+      .post(`/api/v1/hour-readings/${r1.body.data.id}/verify`)
+      .set('Cookie', p4VerifierCookie)
+      .set('X-CSRF-Token', p4VerifierCsrf)
+      .send({ decision: 'VERIFY' });
+    expect(v1.status).toBe(200);
+    expect(Number((await db.equipment.findUniqueOrThrow({ where: { id: eqId } })).latestVerifiedHours)).toBe(100);
+
+    // 2. Submit typo reading (900h) and verify it
+    const r2 = await request(phase4App)
+      .post(`/api/v1/equipment/${eqId}/hour-readings`)
+      .set('Cookie', p4EngineerCookie)
+      .set('X-CSRF-Token', p4EngineerCsrf)
+      .send({ readAt: '2026-12-02T08:00:00Z', submittedHours: 900, projectId, siteId, source: 'MANUAL', idempotencyKey: `p4-r2-${ts}` });
+    expect(r2.status).toBe(201);
+    createdReadingIds.push(r2.body.data.id);
+
+    const v2 = await request(phase4App)
+      .post(`/api/v1/hour-readings/${r2.body.data.id}/verify`)
+      .set('Cookie', p4VerifierCookie)
+      .set('X-CSRF-Token', p4VerifierCsrf)
+      .send({ decision: 'VERIFY' });
+    expect(v2.status).toBe(200);
+    expect(Number((await db.equipment.findUniqueOrThrow({ where: { id: eqId } })).latestVerifiedHours)).toBe(900);
+
+    // 3. Supervisor without readings.correct cannot correct
+    const deniedSupervisor = await request(phase4App)
+      .post(`/api/v1/hour-readings/${r2.body.data.id}/corrections`)
+      .set('Cookie', p4SupervisorCookie)
+      .set('X-CSRF-Token', p4SupervisorCsrf)
+      .send({ correctedHours: 140, reason: 'Unauthorized attempt' });
+    expect(deniedSupervisor.status).toBe(403);
+
+    // 4. Reject correction below earlier verified reading (100h)
+    const belowEarlier = await request(phase4App)
+      .post(`/api/v1/hour-readings/${r2.body.data.id}/corrections`)
+      .set('Cookie', p4ManagerCookie)
+      .set('X-CSRF-Token', p4ManagerCsrf)
+      .send({ correctedHours: 80, reason: 'Invalid downward below prior verified' });
+    expect(belowEarlier.status).toBe(422);
+
+    // 5. Manager corrects typo 900 -> 140: original marked SUPERSEDED, latestVerifiedHours reverts to 100 until verified
+    const corrected = await request(phase4App)
+      .post(`/api/v1/hour-readings/${r2.body.data.id}/corrections`)
+      .set('Cookie', p4ManagerCookie)
+      .set('X-CSRF-Token', p4ManagerCsrf)
+      .send({ correctedHours: 140, reason: 'Meter digit transposition typo (900 -> 140)' });
+    expect(corrected.status).toBe(201);
+    const corrId = corrected.body.data.id as string;
+    createdReadingIds.push(corrId);
+
+    expect(corrected.body.data).toMatchObject({
+      submittedHours: 140,
+      status: 'SUBMITTED',
+      supersedesReadingId: r2.body.data.id,
+      correctionReason: 'Meter digit transposition typo (900 -> 140)',
+    });
+
+    const originalAfter = await db.hourReading.findUniqueOrThrow({ where: { id: r2.body.data.id } });
+    expect(originalAfter.status).toBe('SUPERSEDED');
+    expect(Number(originalAfter.submittedHours)).toBe(900); // Original history preserved
+    expect(Number((await db.equipment.findUniqueOrThrow({ where: { id: eqId } })).latestVerifiedHours)).toBe(100);
+
+    // Re-correcting a SUPERSEDED reading must fail with 409
+    const doubleCorrect = await request(phase4App)
+      .post(`/api/v1/hour-readings/${r2.body.data.id}/corrections`)
+      .set('Cookie', p4ManagerCookie)
+      .set('X-CSRF-Token', p4ManagerCsrf)
+      .send({ correctedHours: 150, reason: 'Double correction' });
+    expect(doubleCorrect.status).toBe(409);
+
+    // 6. Authorized Maintenance Engineer verifies the correction -> latestVerifiedHours becomes 140
+    const verifyCorrection = await request(phase4App)
+      .post(`/api/v1/hour-readings/${corrId}/verify`)
+      .set('Cookie', p4VerifierCookie)
+      .set('X-CSRF-Token', p4VerifierCsrf)
+      .send({ decision: 'VERIFY' });
+    expect(verifyCorrection.status).toBe(200);
+    expect(verifyCorrection.body.data.status).toBe('VERIFIED');
+    expect(Number((await db.equipment.findUniqueOrThrow({ where: { id: eqId } })).latestVerifiedHours)).toBe(140);
+    expect(await db.auditEvent.count({ where: { resourceId: corrId, action: 'OPERATING_HOURS_READING_CORRECTED' } })).toBe(1);
+  });
+
+  it('records meter replacement and reset events without resetting accumulated operating hours or 250h PM baselines', async () => {
+    const ts = Date.now();
+    const eqRes = await request(phase4App)
+      .post('/api/v1/equipment')
+      .set('Cookie', p4DirectorCookie)
+      .set('X-CSRF-Token', p4DirectorCsrf)
+      .send({
+        equipmentCode: `P4-MTR-${ts}`,
+        name: 'Phase 4 Meter Event Unit',
+        currentStatus: 'IN_USE',
+        currentProjectId: projectId,
+        currentSiteId: siteId,
+        maintenanceIntervalHours: 250,
+      });
+    expect(eqRes.status).toBe(201);
+    const eqId = eqRes.body.data.id as string;
+    createdEquipmentIds.push(eqId);
+    await db.equipment.update({ where: { id: eqId }, data: { lastMaintenanceHours: 0 } });
+
+    // Accumulate 230 verified hours (UPCOMING 250h PM)
+    const r1 = await request(phase4App)
+      .post(`/api/v1/equipment/${eqId}/hour-readings`)
+      .set('Cookie', p4EngineerCookie)
+      .set('X-CSRF-Token', p4EngineerCsrf)
+      .send({ readAt: '2026-12-03T08:00:00Z', submittedHours: 230, projectId, siteId, source: 'MANUAL', idempotencyKey: `p4-mtr-${ts}` });
+    expect(r1.status).toBe(201);
+    createdReadingIds.push(r1.body.data.id);
+
+    const v1 = await request(phase4App)
+      .post(`/api/v1/hour-readings/${r1.body.data.id}/verify`)
+      .set('Cookie', p4VerifierCookie)
+      .set('X-CSRF-Token', p4VerifierCsrf)
+      .send({ decision: 'VERIFY' });
+    expect(v1.status).toBe(200);
+
+    // Record meter REPLACEMENT from 230 -> 0
+    const noCsrf = await request(phase4App)
+      .post(`/api/v1/equipment/${eqId}/meter-events`)
+      .set('Cookie', p4ManagerCookie)
+      .send({ kind: 'REPLACEMENT', occurredAt: '2026-12-04T09:00:00Z', oldMeterValue: 230, newMeterValue: 0, reason: 'Hour meter gauge replaced' });
+    expect(noCsrf.status).toBe(403);
+
+    const eventRes = await request(phase4App)
+      .post(`/api/v1/equipment/${eqId}/meter-events`)
+      .set('Cookie', p4ManagerCookie)
+      .set('X-CSRF-Token', p4ManagerCsrf)
+      .send({
+        kind: 'REPLACEMENT',
+        occurredAt: '2026-12-04T09:00:00Z',
+        oldMeterValue: 230,
+        newMeterValue: 0,
+        reason: 'Damaged hour meter replaced under warranty',
+      });
+    expect(eventRes.status).toBe(201);
+    createdMeterEventIds.push(eventRes.body.data.id);
+    expect(eventRes.body.data).toMatchObject({
+      equipmentId: eqId,
+      kind: 'REPLACEMENT',
+      oldMeterValue: 230,
+      newMeterValue: 0,
+    });
+
+    // Accumulated hours & 250h PM calculation MUST NOT be reset
+    const eqAfter = await db.equipment.findUniqueOrThrow({ where: { id: eqId } });
+    expect(Number(eqAfter.latestVerifiedHours)).toBe(230);
+    expect(Number(eqAfter.lastMaintenanceHours)).toBe(0);
+
+    const sched = await request(phase4App).get(`/api/v1/equipment/${eqId}/maintenance-schedule`).set('Cookie', p4EngineerCookie);
+    expect(sched.status).toBe(200);
+    expect(sched.body.data).toMatchObject({
+      equipmentId: eqId,
+      intervalHours: 250,
+      nextThreshold: 250,
+      hoursUntilNextMaintenance: 20,
+      alertLevel: 'UPCOMING',
+    });
+
+    // Out-of-scope equipment returns 404
+    const outScope = await request(phase4App)
+      .post(`/api/v1/equipment/${outsideEquipmentId}/meter-events`)
+      .set('Cookie', p4ManagerCookie)
+      .set('X-CSRF-Token', p4ManagerCsrf)
+      .send({ kind: 'RESET', occurredAt: '2026-12-04T09:00:00Z', oldMeterValue: 50, newMeterValue: 0, reason: 'Out of scope' });
+    expect(outScope.status).toBe(404);
+    expect(await db.auditEvent.count({ where: { resourceId: eventRes.body.data.id, action: 'METER_EVENT_RECORDED' } })).toBe(1);
+  });
+
+  it('executes breakdown reporting, linked repair work-order verification, safety-hold blocking, and return-to-service', async () => {
+    const ts = Date.now();
+    const eqRes = await request(phase4App)
+      .post('/api/v1/equipment')
+      .set('Cookie', p4DirectorCookie)
+      .set('X-CSRF-Token', p4DirectorCsrf)
+      .send({
+        equipmentCode: `P4-BRK-${ts}`,
+        name: 'Phase 4 Breakdown Unit',
+        currentStatus: 'IN_USE',
+        currentProjectId: projectId,
+        currentSiteId: siteId,
+        maintenanceIntervalHours: 250,
+      });
+    expect(eqRes.status).toBe(201);
+    const eqId = eqRes.body.data.id as string;
+    createdEquipmentIds.push(eqId);
+    await db.equipment.update({ where: { id: eqId }, data: { lastMaintenanceHours: 0 } });
+
+    // Seed verified hours = 260 (OVERDUE for 250h PM)
+    const r1 = await request(phase4App)
+      .post(`/api/v1/equipment/${eqId}/hour-readings`)
+      .set('Cookie', p4EngineerCookie)
+      .set('X-CSRF-Token', p4EngineerCsrf)
+      .send({ readAt: '2026-12-05T08:00:00Z', submittedHours: 260, projectId, siteId, source: 'MANUAL', idempotencyKey: `p4-brk-${ts}` });
+    expect(r1.status).toBe(201);
+    createdReadingIds.push(r1.body.data.id);
+    await request(phase4App)
+      .post(`/api/v1/hour-readings/${r1.body.data.id}/verify`)
+      .set('Cookie', p4VerifierCookie)
+      .set('X-CSRF-Token', p4VerifierCsrf)
+      .send({ decision: 'VERIFY' });
+
+    // Check /maintenance/overview and /maintenance-risk
+    const overview = await request(phase4App).get('/api/v1/maintenance/overview').set('Cookie', p4EngineerCookie);
+    expect(overview.status).toBe(200);
+    expect(overview.body.data.counts.overdue).toBeGreaterThanOrEqual(1);
+    const risk = await request(phase4App).get(`/api/v1/equipment/${eqId}/maintenance-risk`).set('Cookie', p4EngineerCookie);
+    expect(risk.status).toBe(200);
+    expect(risk.body.data.alertLevel).toBe('OVERDUE');
+
+    // 1. Site Supervisor reports CRITICAL breakdown with safety implications
+    const reported = await request(phase4App)
+      .post('/api/v1/breakdowns')
+      .set('Cookie', p4SupervisorCookie)
+      .set('X-CSRF-Token', p4SupervisorCsrf)
+      .send({
+        equipmentId: eqId,
+        description: 'Hydraulic main hose rupture under load',
+        severity: 'CRITICAL',
+        reportedHours: 260,
+        safetyImplications: 'Pressurized hydraulic oil leak; lock out tag out required',
+        immediateAction: 'Isolated machine and placed safety cordon',
+      });
+    expect(reported.status).toBe(201);
+    const bdId = reported.body.data.id as string;
+    const woId = reported.body.data.workOrderId as string;
+    createdBreakdownIds.push(bdId);
+    createdWorkOrderIds.push(woId);
+
+    expect(reported.body.data).toMatchObject({
+      equipmentId: eqId,
+      status: 'REPORTED',
+      severity: 'CRITICAL',
+      version: 1,
+    });
+    expect(woId).toBeTruthy();
+    expect((await db.equipment.findUniqueOrThrow({ where: { id: eqId } })).currentStatus).toBe('UNDER_REPAIR');
+    expect((await db.workOrder.findUniqueOrThrow({ where: { id: woId } })).safetyHold).toBe(true);
+
+    // List & detail endpoints
+    const listed = await request(phase4App).get('/api/v1/breakdowns?severity=CRITICAL').set('Cookie', p4EngineerCookie);
+    expect(listed.status).toBe(200);
+    expect(listed.body.data.some((b: { id: string }) => b.id === bdId)).toBe(true);
+    const detail = await request(phase4App).get(`/api/v1/breakdowns/${bdId}`).set('Cookie', p4EngineerCookie);
+    expect(detail.status).toBe(200);
+
+    // 2. Update breakdown status with optimistic locking
+    const badVersion = await request(phase4App)
+      .post(`/api/v1/breakdowns/${bdId}/status`)
+      .set('Cookie', p4EngineerCookie)
+      .set('X-CSRF-Token', p4EngineerCsrf)
+      .send({ status: 'UNDER_REPAIR', reason: 'Wrong version', expectedVersion: 99 });
+    expect(badVersion.status).toBe(409);
+
+    const directRts = await request(phase4App)
+      .post(`/api/v1/breakdowns/${bdId}/status`)
+      .set('Cookie', p4EngineerCookie)
+      .set('X-CSRF-Token', p4EngineerCsrf)
+      .send({ status: 'RETURNED_TO_SERVICE', reason: 'Bypass attempt', expectedVersion: 1 });
+    expect(directRts.status).toBe(422);
+
+    const toRepair = await request(phase4App)
+      .post(`/api/v1/breakdowns/${bdId}/status`)
+      .set('Cookie', p4EngineerCookie)
+      .set('X-CSRF-Token', p4EngineerCsrf)
+      .send({ status: 'UNDER_REPAIR', reason: 'Replaced hydraulic hose assembly', expectedVersion: 1 });
+    expect(toRepair.status).toBe(200);
+    expect(toRepair.body.data).toMatchObject({ status: 'UNDER_REPAIR', version: 2 });
+
+    // 3. Return-to-service MUST be blocked (422) while repair WorkOrder is not COMPLETED/verified and safetyHold is true
+    const blockedRts = await request(phase4App)
+      .post(`/api/v1/breakdowns/${bdId}/return-to-service`)
+      .set('Cookie', p4EngineerCookie)
+      .set('X-CSRF-Token', p4EngineerCsrf)
+      .send({ returnedAt: '2026-12-06T12:00:00Z', condition: 'Pending inspection', reason: 'Attempt before verification' });
+    expect(blockedRts.status).toBe(422);
+    expect(blockedRts.body.error.code).toBe('SAFETY_HOLD_ACTIVE');
+
+    // 4. Complete and verify the linked repair WorkOrder (clears safetyHold)
+    const completeWo = await request(phase4App)
+      .post(`/api/v1/work-orders/${woId}/complete`)
+      .set('Cookie', p4EngineerCookie)
+      .set('X-CSRF-Token', p4EngineerCsrf)
+      .send({ maintenanceHours: 260, workPerformed: 'Replaced ruptured hydraulic hose and pressure tested' });
+    expect(completeWo.status).toBe(200);
+
+    const verifyWo = await request(phase4App)
+      .post(`/api/v1/work-orders/${woId}/verify`)
+      .set('Cookie', p4VerifierCookie)
+      .set('X-CSRF-Token', p4VerifierCsrf)
+      .send({ decision: 'VERIFY' });
+    expect(verifyWo.status).toBe(200);
+    expect(verifyWo.body.data.safetyHold).toBe(false);
+    expect(verifyWo.body.data.status).toBe('COMPLETED');
+
+    // 5. Now return-to-service succeeds and restores equipment to AVAILABLE
+    const rts = await request(phase4App)
+      .post(`/api/v1/breakdowns/${bdId}/return-to-service`)
+      .set('Cookie', p4EngineerCookie)
+      .set('X-CSRF-Token', p4EngineerCsrf)
+      .send({ returnedAt: '2026-12-06T14:00:00Z', condition: 'Pressure tested OK, no leaks', reason: 'Verified repair and safety hold cleared' });
+    expect(rts.status).toBe(200);
+    expect(rts.body.data).toMatchObject({ status: 'RETURNED_TO_SERVICE', version: 3 });
+    expect(rts.body.data.returnedToServiceAt).toBeTruthy();
+    expect((await db.equipment.findUniqueOrThrow({ where: { id: eqId } })).currentStatus).toBe('AVAILABLE');
+    expect(await db.auditEvent.count({ where: { resourceId: bdId, action: 'EQUIPMENT_RETURNED_TO_SERVICE' } })).toBe(1);
+  });
+});
+
+} // end opt-in gate

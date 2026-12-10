@@ -1,36 +1,20 @@
-import React from 'react';
-import { ArrowLeftRight, Plus } from 'lucide-react';
-import { useAuth } from '../../auth/useAuth';
-import { PERMISSIONS } from '../../auth/permissions';
+import React, {useState} from 'react';
+import {useQuery,useMutation,useQueryClient} from '@tanstack/react-query';
+import {apiClient} from '../../api/client';
+import {useAuth} from '../../auth/useAuth';
 
-export function MovementListPage() {
-  const { hasPermission } = useAuth();
-
-  return (
-    <div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem', flexWrap: 'wrap', gap: '1rem' }}>
-        <div>
-          <h1 style={{ fontSize: '1.5rem', fontWeight: 700 }}>Equipment Movement & Relocation History</h1>
-          <p style={{ color: 'var(--color-text-secondary)', fontSize: '0.875rem' }}>
-            Append-only chronological tracking: Requested → Approved → In Transit → Received
-          </p>
-        </div>
-        {hasPermission(PERMISSIONS.MOVEMENTS_REQUEST) && (
-          <button className="btn btn-primary">
-            <Plus size={16} />
-            <span>Request Movement</span>
-          </button>
-        )}
-      </div>
-
-      <div className="card" style={{ padding: '2rem', textAlign: 'center' }}>
-        <ArrowLeftRight size={36} style={{ color: 'var(--color-primary)', margin: '0 auto 1rem' }} />
-        <h3 style={{ fontSize: '1.125rem', fontWeight: 600 }}>Movement & Relocation Registry</h3>
-        <p style={{ color: 'var(--color-text-secondary)', maxWidth: '500px', margin: '0.5rem auto 1.5rem' }}>
-          Chronological record capturing origin and destination LocationRefs, dispatch confirmations, and destination receipt checks.
-        </p>
-        <span className="status-badge IN_TRANSPORT">Phase F1 Foundation Ready</span>
-      </div>
-    </div>
-  );
+export function MovementListPage(){
+ const {hasPermission,user}=useAuth(),qc=useQueryClient();const [page,setPage]=useState(1),[reason,setReason]=useState({}),[equipmentId,setEquipmentId]=useState(''),[projectId,setProjectId]=useState(''),[siteId,setSiteId]=useState(''),[why,setWhy]=useState('');
+ const rows=useQuery({queryKey:['movements',page],queryFn:()=>apiClient.get('/movements',{params:{page,pageSize:25}})});
+ const equipment=useQuery({queryKey:['movement-equipment'],queryFn:()=>apiClient.get('/equipment',{params:{pageSize:100}}),enabled:hasPermission('movements.request')&&hasPermission('equipment.read')});
+ const projects=useQuery({queryKey:['movement-projects'],queryFn:()=>apiClient.get('/projects',{params:{pageSize:100}}),enabled:hasPermission('movements.request')&&hasPermission('projects.read')});
+ const sites=useQuery({queryKey:['movement-sites',projectId],queryFn:()=>apiClient.get('/sites',{params:{pageSize:100,projectId}}),enabled:!!projectId&&hasPermission('sites.read')});
+ const list=q=>q.data?.data?.data||[];const selected=list(equipment).find(e=>e.id===equipmentId);const refresh=()=>{qc.invalidateQueries({queryKey:['movements']});qc.invalidateQueries({queryKey:['equipment']})};
+ const create=useMutation({mutationFn:()=>apiClient.post('/movements',{equipmentId,from:{kind:selected.currentSiteId?'SITE':'POOL',projectId:selected.currentProjectId||null,siteId:selected.currentSiteId||null,label:null},to:{kind:siteId?'SITE':'POOL',projectId:projectId||null,siteId:siteId||null,label:null},reason:why}),onSuccess:()=>{setWhy('');refresh()}});
+ const action=useMutation({mutationFn:({row,action})=>apiClient.post(`/movements/${row.id}/${action}`,{expectedVersion:row.version,...(action==='cancel'?{reason:reason[row.id]}:{})}),onSuccess:refresh,onError:refresh});
+ return <div><h1>Equipment Movement & Relocation History</h1><p>Independent movements are managed here. Allocation-linked movements are controlled by their allocation.</p>
+ {hasPermission('movements.request')&&<form className="card" onSubmit={e=>{e.preventDefault();create.mutate()}}><h2>Request independent movement</h2><label>Equipment <select required value={equipmentId} onChange={e=>setEquipmentId(e.target.value)}><option value="">Select equipment</option>{list(equipment).map(e=><option key={e.id} value={e.id}>{e.equipmentCode} — {e.name}</option>)}</select></label><p>Current location: {selected ? `${selected.currentProjectId||'Pool'} / ${selected.currentSiteId||'No site'}` : 'Select equipment'}</p><label>Destination project <select value={projectId} onChange={e=>{setProjectId(e.target.value);setSiteId('')}}><option value="">Pool without project</option>{list(projects).map(p=><option value={p.id} key={p.id}>{p.name}</option>)}</select></label><label>Destination site <select value={siteId} onChange={e=>setSiteId(e.target.value)}><option value="">Project pool</option>{list(sites).map(s=><option value={s.id} key={s.id}>{s.name}</option>)}</select></label><label>Reason <input required value={why} onChange={e=>setWhy(e.target.value)}/></label><button disabled={create.isPending||!selected}>Request movement</button>{(equipment.error||projects.error||sites.error)&&<p role="alert">Some location options could not be loaded.</p>}</form>}
+ {(create.error||action.error)&&<p role="alert">{(create.error||action.error)?.response?.status===409?'The movement changed or conflicts with another operation. Refresh and review before retrying.':(create.error||action.error)?.response?.data?.error?.message||'Movement action failed.'}</p>}
+ {rows.isLoading?<p>Loading movements…</p>:rows.error?<p role="alert">Movements unavailable.</p>:!list(rows).length?<p>No movements found.</p>:list(rows).map(row=><section className="card" key={row.id}><h2>{row.equipmentId} — {row.status}</h2><p>{row.from?.kind}: {row.from?.projectId||'—'} / {row.from?.siteId||'—'} → {row.to?.kind}: {row.to?.projectId||'—'} / {row.to?.siteId||'—'}</p><p>{row.reason} · Version {row.version}</p>{row.allocationId?<p>Linked allocation: {row.allocationId}. Manage transitions in allocations.</p>:<>{row.status==='REQUESTED'&&hasPermission('movements.approve')&&<button disabled={action.isPending} onClick={()=>action.mutate({row,action:'approve'})}>Approve</button>}{row.status==='APPROVED'&&hasPermission('movements.dispatch')&&<button disabled={action.isPending} onClick={()=>action.mutate({row,action:'dispatch'})}>Dispatch</button>}{row.status==='IN_TRANSIT'&&hasPermission('movements.receive')&&<button disabled={action.isPending} onClick={()=>action.mutate({row,action:'receive'})}>Receive</button>}{row.status==='REQUESTED'&&hasPermission('movements.request')&&(row.requestedById===user?.id||hasPermission('movements.approve'))&&<><input placeholder="Cancellation reason" value={reason[row.id]||''} onChange={e=>setReason({...reason,[row.id]:e.target.value})}/><button disabled={action.isPending||!reason[row.id]?.trim()} onClick={()=>action.mutate({row,action:'cancel'})}>Cancel</button></>}</>}</section>)}
+ <button disabled={page<=1} onClick={()=>setPage(page-1)}>Previous</button> Page {page} <button disabled={page >= (rows.data?.data?.meta?.totalPages||1)} onClick={()=>setPage(page+1)}>Next</button></div>;
 }
