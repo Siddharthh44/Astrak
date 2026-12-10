@@ -11,6 +11,7 @@ export function AppShell() {
     <div className="app-layout">
       <Sidebar
         collapsed={collapsed}
+        onToggleCollapse={() => setCollapsed((prev) => !prev)}
         isMobileOpen={isMobileOpen}
         onCloseMobile={() => setIsMobileOpen(false)}
       />

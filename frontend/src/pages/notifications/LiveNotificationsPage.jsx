@@ -2,18 +2,192 @@ import React, { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { NavLink } from 'react-router-dom';
 import { notificationsApi } from '../../api/notifications.api';
+import { PageHeader } from '../../components/ui/PageHeader';
+import { Tabs } from '../../components/ui/Tabs';
+import { StatusBadge } from '../../components/ui/StatusBadge';
+import { EmptyState, ErrorState } from '../../components/ui/StateBoxes';
+import { Bell, CheckCheck, ExternalLink, Wrench, CalendarCheck, Truck, ClipboardList } from 'lucide-react';
 
-export function LiveNotificationsPage(){
-  const qc=useQueryClient();const [page,setPage]=useState(1),[status,setStatus]=useState('');
-  const list=useQuery({queryKey:['notifications','list',page,status],queryFn:()=>notificationsApi.getNotifications({page,pageSize:20,...(status?{status}:{})}),refetchInterval:60000});
-  const refresh=()=>qc.invalidateQueries({queryKey:['notifications']});
-  const mutation=useMutation({mutationFn:id=>id?notificationsApi.markRead(id):notificationsApi.markAllRead(),onSuccess:refresh});
-  const items=list.data?.data?.data||[],meta=list.data?.data?.meta;
-  const destination=n=>n.resourceType==='ALLOCATION'?`/allocations?allocationId=${encodeURIComponent(n.resourceId)}`:n.resourceType==='WORK_ORDER'?'/maintenance':n.resourceType==='EQUIPMENT'?'/equipment':null;
-  return <div><div style={{display:'flex',justifyContent:'space-between',alignItems:'center'}}><div><h1>Notifications</h1><p>Updates for your assigned work. Notification settings are unavailable pending policy approval.</p></div><button className="btn btn-secondary" disabled={mutation.isPending} onClick={()=>mutation.mutate(null)}>Mark all as read</button></div>
-    <label>Status <select value={status} onChange={e=>{setStatus(e.target.value);setPage(1)}}><option value="">All</option><option value="UNREAD">Unread</option><option value="READ">Read</option></select></label>
-    {mutation.error&&<p role="alert">{mutation.error.response?.data?.error?.message||'Unable to update notification.'}</p>}
-    {list.isLoading?<p>Loading notifications…</p>:list.error?<p role="alert">Unable to load notifications. Please try again.</p>:!items.length?<p>No notifications found.</p>:items.map(n=><article className="card" key={n.id} style={{marginTop:'1rem',borderLeft:`4px solid ${n.status==='UNREAD'?'var(--color-primary)':'var(--color-border)'}`}}><div style={{display:'flex',justifyContent:'space-between'}}><strong>{n.title}</strong><span>{n.status==='UNREAD'?'Unread':'Read'} · {new Date(n.createdAt).toLocaleString()}</span></div><p>{n.message}</p><div style={{display:'flex',gap:'.75rem'}}>{n.status==='UNREAD'&&<button disabled={mutation.isPending} onClick={()=>mutation.mutate(n.id)}>Mark as read</button>}{destination(n)&&<NavLink to={destination(n)}>View related item</NavLink>}</div></article>)}
-    <div style={{marginTop:'1rem'}}><button disabled={page<=1} onClick={()=>setPage(page-1)}>Previous</button> Page {page} of {Math.max(meta?.totalPages||0,1)} <button disabled={page>=(meta?.totalPages||1)} onClick={()=>setPage(page+1)}>Next</button></div>
-  </div>;
+function resourceIcon(type) {
+  if (type === 'WORK_ORDER' || type === 'EQUIPMENT') return Wrench;
+  if (type === 'ALLOCATION') return CalendarCheck;
+  if (type === 'MOVEMENT') return Truck;
+  if (type === 'REQUIREMENT') return ClipboardList;
+  return Bell;
+}
+
+export function LiveNotificationsPage() {
+  const qc = useQueryClient();
+  const [page, setPage] = useState(1);
+  const [status, setStatus] = useState('');
+
+  const list = useQuery({
+    queryKey: ['notifications', 'list', page, status],
+    queryFn: () => notificationsApi.getNotifications({ page, pageSize: 20, ...(status ? { status } : {}) }),
+    refetchInterval: 60_000,
+  });
+
+  const refresh = () => qc.invalidateQueries({ queryKey: ['notifications'] });
+
+  const mutation = useMutation({
+    mutationFn: (id) => (id ? notificationsApi.markRead(id) : notificationsApi.markAllRead()),
+    onSuccess: refresh,
+  });
+
+  const items = list.data?.data?.data || [];
+  const meta = list.data?.data?.meta;
+
+  const destination = (n) =>
+    n.resourceType === 'ALLOCATION'
+      ? `/allocations?allocationId=${encodeURIComponent(n.resourceId)}`
+      : n.resourceType === 'WORK_ORDER'
+        ? '/maintenance'
+        : n.resourceType === 'EQUIPMENT'
+          ? '/equipment'
+          : n.resourceType === 'REQUIREMENT'
+            ? '/requirements'
+            : null;
+
+  return (
+    <div>
+      <PageHeader
+        title="Notification Centre"
+        description="Operational alerts for requirements, allocations, movements, and preventive maintenance."
+        actions={
+          <button
+            type="button"
+            className="btn btn-secondary"
+            disabled={mutation.isPending}
+            onClick={() => mutation.mutate(null)}
+          >
+            <CheckCheck size={16} /> Mark All as Read
+          </button>
+        }
+      />
+
+      <Tabs
+        active={status}
+        onChange={(val) => {
+          setStatus(val);
+          setPage(1);
+        }}
+        tabs={[
+          { value: '', label: 'All Notifications' },
+          { value: 'UNREAD', label: 'Unread' },
+          { value: 'READ', label: 'Read' },
+        ]}
+      />
+
+      {mutation.error && (
+        <p role="alert" style={{ color: 'var(--color-danger)', marginBottom: '0.75rem' }}>
+          {mutation.error.response?.data?.error?.message || 'Unable to update notification.'}
+        </p>
+      )}
+
+      {list.isLoading ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+          {[1, 2, 3].map((i) => (
+            <div key={i} className="card" style={{ padding: '1rem' }}>
+              <div className="skeleton-line" style={{ width: '40%', height: '16px', marginBottom: '0.5rem' }} />
+              <div className="skeleton-line" style={{ width: '75%', height: '14px' }} />
+            </div>
+          ))}
+        </div>
+      ) : list.error ? (
+        <ErrorState message="Unable to load notifications. Please try again." onRetry={() => list.refetch()} />
+      ) : !items.length ? (
+        <EmptyState
+          icon={Bell}
+          title={status === 'UNREAD' ? 'No unread notifications' : 'No notifications found'}
+          description="You are up to date on all operational events."
+        />
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+          {items.map((n) => {
+            const Icon = resourceIcon(n.resourceType);
+            const dest = destination(n);
+            const isUnread = n.status === 'UNREAD';
+            return (
+              <article
+                key={n.id}
+                className="card"
+                style={{
+                  padding: '1rem 1.25rem',
+                  borderLeft: `4px solid ${isUnread ? 'var(--color-primary)' : 'var(--color-border)'}`,
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'flex-start',
+                  gap: '1rem',
+                  flexWrap: 'wrap',
+                }}
+              >
+                <div style={{ display: 'flex', gap: '0.875rem', alignItems: 'flex-start', flex: 1 }}>
+                  <div
+                    style={{
+                      width: '36px',
+                      height: '36px',
+                      borderRadius: '8px',
+                      background: isUnread ? 'var(--color-primary-light)' : 'var(--color-surface-raised)',
+                      color: isUnread ? 'var(--color-primary)' : 'var(--color-text-secondary)',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      flexShrink: 0,
+                    }}
+                  >
+                    <Icon size={18} />
+                  </div>
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                      <strong style={{ fontSize: '0.95rem' }}>{n.title}</strong>
+                      <StatusBadge status={n.status} />
+                      {n.severity && n.severity !== 'LOW' && <StatusBadge status={n.severity} />}
+                    </div>
+                    <p style={{ margin: '0.35rem 0', fontSize: '0.875rem', color: 'var(--color-text-secondary)' }}>{n.message}</p>
+                    <span style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }} title={new Date(n.createdAt).toISOString()}>
+                      {new Date(n.createdAt).toLocaleString()}
+                    </span>
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+                  {isUnread && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      disabled={mutation.isPending}
+                      onClick={() => mutation.mutate(n.id)}
+                    >
+                      Mark as read
+                    </button>
+                  )}
+                  {dest && (
+                    <NavLink to={dest} className="btn btn-secondary btn-sm" style={{ textDecoration: 'none' }}>
+                      View <ExternalLink size={13} />
+                    </NavLink>
+                  )}
+                </div>
+              </article>
+            );
+          })}
+
+          {meta && meta.totalPages > 1 && (
+            <div className="table-pagination" style={{ borderRadius: '10px', border: '1px solid var(--color-border)' }}>
+              <span>
+                Page <strong>{page}</strong> of <strong>{Math.max(meta.totalPages || 0, 1)}</strong>
+              </span>
+              <div className="table-pagination-controls">
+                <button className="btn btn-secondary btn-sm" disabled={page <= 1} onClick={() => setPage(page - 1)}>
+                  Previous
+                </button>
+                <button className="btn btn-secondary btn-sm" disabled={page >= (meta.totalPages || 1)} onClick={() => setPage(page + 1)}>
+                  Next
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
 }

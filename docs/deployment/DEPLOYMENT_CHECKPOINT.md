@@ -1,14 +1,15 @@
 # Astrak — Resumable Deployment Checkpoint
 
-**Last Updated:** 2026-12-10T12:19:00+05:30  
-**Baseline Commit:** `df0259f`  
-**Baseline Tag:** `astrak-working-deployment-baseline`  
-**Current Phase:** Complete
+**Last Updated:** 2026-12-10T12:36:00+05:30  
+**Pre-Redesign Tag:** `astrak-pre-ui-redesign` (`ccf856e`)  
+**Current Branch:** `feat/enterprise-ui-redesign`  
+**Status:** Redesign implemented & verified
 
 ## Milestone Status
-- [x] **Phase 0:** Preserve Current Working Application (`WORKING_BASELINE.md`, tag `astrak-working-deployment-baseline`, Neon PITR verified)
-- [x] **Phase 1:** Audit Incomplete Modules
-- [x] **Phase 2:** Clean Up Demonstration Data & Seed Realistic Dataset (`seed-demo.mjs`)
-- [x] **Phase 3–8:** Requirements, Notifications, Attachments, Movement Logs, Operating Hours, Utilization Hours (`seed-workflows.mjs`, `AttachmentPanel.jsx`, `LiveAnalyticsPage.jsx`)
-- [x] **Phase 9:** AI Operations (verified unconfigured provider blocker)
-- [x] **Phase 14–15:** Build verification & `FUNCTIONAL_COMPLETION_REPORT.md`
+- [x] **Phase A:** Preserve working app (`astrak-pre-ui-redesign`), inspect all pages
+- [x] **Phase B:** Centralized design system, reusable components, and `AppShell`/`Sidebar`/`Topbar`
+- [x] **Phase C:** `EquipmentOperations` (DataTable, StatusBadge, tabbed Drawer)
+- [x] **Phase D:** `MovementListPage` (DataTable, Drawer, ConfirmDialog)
+- [x] **Phase E–F:** `LiveAnalyticsPage`, `LiveNotificationsPage`, `AttachmentPanel`, `AIAssistantPage`
+- [x] **Phase G:** `RepairListPage`, `LiveReportsPage`, `LiveUsersPage`
+- [x] **Phase H–I:** Build, tests, `UI_UX_REDESIGN_REPORT.md`, commit & push

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { NavLink } from 'react-router-dom';
 import { useAuth } from '../../auth/useAuth';
 import { PERMISSIONS } from '../../auth/permissions';
@@ -21,10 +21,19 @@ import {
   Users,
   ShieldCheck,
   User,
+  ChevronDown,
+  ChevronRight,
+  PanelLeftClose,
+  PanelLeftOpen,
 } from 'lucide-react';
 
-export function Sidebar({ collapsed, isMobileOpen, onCloseMobile }) {
+export function Sidebar({ collapsed, onToggleCollapse, isMobileOpen, onCloseMobile }) {
   const { hasPermission } = useAuth();
+  const [openGroups, setOpenGroups] = useState({});
+
+  const toggleGroup = (title) => {
+    setOpenGroups((prev) => ({ ...prev, [title]: prev[title] === false }));
+  };
 
   // Navigation definition organized by section with role/permission filters
   const navSections = [
@@ -80,16 +89,27 @@ export function Sidebar({ collapsed, isMobileOpen, onCloseMobile }) {
 
   return (
     <aside className={`app-sidebar ${collapsed ? 'collapsed' : ''} ${isMobileOpen ? 'mobile-open' : ''}`}>
-      <div className="sidebar-header">
+      <div className="sidebar-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
         <NavLink to="/dashboard" className="sidebar-brand" onClick={onCloseMobile}>
           <img src={logoImg} alt="Astrak" className="brand-logo" />
           {!collapsed && <span>Astrak</span>}
         </NavLink>
+        {onToggleCollapse && (
+          <button
+            type="button"
+            className="btn-icon"
+            onClick={onToggleCollapse}
+            title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            style={{ width: '28px', height: '28px' }}
+          >
+            {collapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
+          </button>
+        )}
       </div>
 
       <nav className="sidebar-nav">
         {navSections.map((section) => {
-          // Filter items based on permissions/roles
           const visibleItems = section.items.filter((item) => {
             if (item.permission && !hasPermission(item.permission)) return false;
             if (item.anyPermission && !item.anyPermission.some(hasPermission)) return false;
@@ -97,25 +117,46 @@ export function Sidebar({ collapsed, isMobileOpen, onCloseMobile }) {
           });
 
           if (visibleItems.length === 0) return null;
+          const isOpen = openGroups[section.title] !== false;
 
           return (
-            <div key={section.title} style={{ marginBottom: '0.75rem' }}>
-              {!collapsed && <div className="sidebar-section-title">{section.title}</div>}
-              {visibleItems.map((item) => {
-                const IconComponent = item.icon;
-                return (
-                  <NavLink
-                    key={item.path}
-                    to={item.path}
-                    className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
-                    onClick={onCloseMobile}
-                    title={collapsed ? item.label : undefined}
-                  >
-                    <IconComponent className="nav-item-icon" />
-                    {!collapsed && <span>{item.label}</span>}
-                  </NavLink>
-                );
-              })}
+            <div key={section.title} style={{ marginBottom: '0.65rem' }}>
+              {!collapsed && (
+                <button
+                  type="button"
+                  onClick={() => toggleGroup(section.title)}
+                  className="sidebar-section-title"
+                  style={{
+                    width: '100%',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    background: 'transparent',
+                    border: 'none',
+                    cursor: 'pointer',
+                    paddingRight: '0.5rem',
+                  }}
+                >
+                  <span>{section.title}</span>
+                  {isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                </button>
+              )}
+              {(collapsed || isOpen) &&
+                visibleItems.map((item) => {
+                  const IconComponent = item.icon;
+                  return (
+                    <NavLink
+                      key={item.path}
+                      to={item.path}
+                      className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+                      onClick={onCloseMobile}
+                      title={collapsed ? item.label : undefined}
+                    >
+                      <IconComponent className="nav-item-icon" />
+                      {!collapsed && <span>{item.label}</span>}
+                    </NavLink>
+                  );
+                })}
             </div>
           );
         })}
