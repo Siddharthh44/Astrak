@@ -3,6 +3,10 @@ export async function assertSchemaCompatible(db:PrismaClient){
  const migrations=await db.$queryRaw<Array<{migration_name:string}>>`SELECT migration_name FROM _prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL`;
  const required=['20261011000000_init','20261012000000_maintenance_work_orders','20261121000000_allocations','20261121010000_notifications_outbox','20261121020000_requirements','20261206000000_equipment_extended_fields','20261207000000_phase4_operating_hours_breakdowns','20261207010000_phase5_invitations','20261207020000_corporate_identity','20261208000000_ai_orchestration','20261209000000_phase9_mvp_completion','20261209010000_phase9b_jobs'];
  if(required.some(name=>!migrations.some(row=>row.migration_name===name)))throw new Error('Database schema is incompatible.');
+ if(process.env.NODE_ENV==='production'){
+  if(!migrations.some(row=>row.migration_name==='20261210000000_hosted_rate_limits'))throw new Error('Shared rate limiter schema is unavailable.');
+  await db.$queryRaw`SELECT bucket,key_hash,hits,expires_at FROM api_rate_limits WHERE false`;
+ }
  if(!migrations.some(row=>row.migration_name==='20261209020000_phase9c_import_validation'))throw new Error('Database schema is incompatible.');
  if(!migrations.some(row=>row.migration_name==='20261209030000_maintenance_schedules'))throw new Error('Database schema is incompatible.');
  // A read-only prepared query also detects falsely marked migrations/missing columns.

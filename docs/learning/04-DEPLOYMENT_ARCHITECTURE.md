@@ -1,5 +1,7 @@
 # Deployment architecture: local and eventual Vercel
 
+> Historical preparation snapshot. The later review work added a shared PostgreSQL rate limiter, a guarded review initializer, and explicit unavailable responses for unsupported hosted storage. See [Vercel review import](05-VERCEL_REVIEW_IMPORT.md) for the newer status; hosted integration and durable workers remain to be verified.
+
 ## Status and release gate
 
 This is preparation, not a deployment. The Vercel entry point in `backend/api/index.ts` calls `assertHostedInfrastructureReady()` before serving traffic. It deliberately fails closed because shared rate limiting, private durable file storage and safe large-file transfers have not been implemented. There is no environment-variable bypass: remove or replace the gate only as part of implementing and testing those controls. A Vercel configuration alone does not make the application production-ready.

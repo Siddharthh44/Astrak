@@ -11,6 +11,7 @@ import type { AIProvider, AIRequest, AITask } from './contracts.js';
 import { AIService, type AIHistoryQuery, type AISettingsUpdate } from './service.js';
 import { allowedToolsByTask } from './tools.js';
 import { env } from '../config/env.js';
+import { PostgresRateLimitStore } from '../http/postgres-rate-limit-store.js';
 
 const uuid = z.string().uuid();
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value);
@@ -64,6 +65,7 @@ export function createAIRouter(repository: AstrakRepository, db: PrismaClient, w
   const auth = requireAuth(repository);
   const service = new AIService({ repository, db, workOrders, providers });
   const aiLimiter = rateLimit({
+    ...(env.NODE_ENV === 'production' ? { store: new PostgresRateLimitStore(db, 'ai', env.AI_RATE_LIMIT_WINDOW_MS) } : {}),
     windowMs: env.AI_RATE_LIMIT_WINDOW_MS,
     limit: env.AI_RATE_LIMIT_MAX,
     keyGenerator: (req) => `actor:${req.actor?.id ?? 'anonymous'}`,

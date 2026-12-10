@@ -1,6 +1,6 @@
 # Vercel review import
 
-This guide describes the configuration already present in the repository. Importing it does not make the backend ready: `backend/api/index.ts` deliberately blocks startup until distributed rate limiting, private durable storage, and safe direct upload/download adapters are implemented and tested. Durable workers and recovery for notifications, imports, and reports also remain necessary. Do not remove the guard or use local function storage as a substitute.
+This guide describes the review configuration. Production requests use a PostgreSQL-backed shared rate limiter. Private attachment storage and large asynchronous report storage are unavailable on Vercel, and import commits return an unavailable response there. Notification polling processes a bounded batch from the durable outbox; delivery depends on polling or a separately configured scheduler. No local function storage may be used as a substitute for durable private storage.
 
 ## Dashboard settings
 
@@ -13,7 +13,7 @@ This guide describes the configuration already present in the repository. Import
 
 ## Environment variables
 
-Set values only through the relevant environment's managed secrets, never in Git or chat. Use an independently verified, dedicated non-production database; no review database has been identified yet.
+Set values only through the relevant environment's managed secrets, never in Git or chat. Use an independently verified, dedicated non-production database and verify its credentials cannot access other application data.
 
 | Variable | Scope and value |
 | --- | --- |
@@ -36,4 +36,4 @@ The exact approved origin must match the host used for browser requests. Cookie,
 
 Before synchronization, verify the provider account, project, branch, database, pooled and direct endpoint identities, non-production designation, privileges and recovery plan. Review migration status and the accepted migration set using the verified target before running any migration. The repository's hosted migration command is `npm run db:migrate:hosted` from `backend`; do not run it until those checks succeed.
 
-`backend/scripts/prepare-demo.ts` is a non-destructive preparation tool that currently guards for loopback databases only. It must not be pointed at Neon. The separate demonstration-data execution approval previously requested remains necessary; no demonstration records have been created. Adapt and review any hosted initializer against the verified target before requesting that approval. See `04-DEPLOYMENT_ARCHITECTURE.md` for infrastructure and worker requirements.
+`backend/scripts/prepare-demo.ts` is an additive, API-driven initializer. It accepts either the guarded local demo database or the explicitly approved isolated review target and checks migration history, scope, and permissions. It does not create verified hours or completed maintenance. The review database has been initialized under the user's later authorization. See `04-DEPLOYMENT_ARCHITECTURE.md` for remaining infrastructure and worker requirements.

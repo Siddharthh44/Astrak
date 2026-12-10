@@ -50,6 +50,7 @@ export function validatedMedia(name: string, declared: string, content: Buffer):
 
 /** The local implementation stores only quarantined bytes; it cannot release files. */
 export function localQuarantineStorage(directory?: string): QuarantineStorage {
+  if (process.env.VERCEL) throw new ApiError(503, 'ATTACHMENT_STORAGE_UNAVAILABLE', 'Private quarantine storage is not configured.');
   const configured = directory ?? process.env.ASTRAK_ATTACHMENT_QUARANTINE_DIR;
   const local = process.env.LOCALAPPDATA;
   const root = configured || (process.env.NODE_ENV !== 'production' && local ? join(local, 'Astrak', 'attachment-quarantine') : null);

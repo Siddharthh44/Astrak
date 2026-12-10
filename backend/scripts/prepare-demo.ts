@@ -14,7 +14,7 @@ const items = [
 const projects = ['Metro viaduct','River bridge','Highway widening','Water treatment plant','Industrial warehouse'];
 const marker = (n:number) => `${prefix}-${n+1}`;
 const plan = {
-  target: '127.0.0.1:5433/astrak_demo only', mode: 'additive, API-driven, no reset',
+  target: 'Explicitly approved loopback demo or guarded Neon review database', mode: 'additive, API-driven, no reset',
   counts: 'Maximum new rows on an empty namespace, not a database inventory; already matching rows are reused.',
   records: { projects:5, sites:5, categories:5, equipment:5, requirements:5, allocations:5, movements:5, submittedReadings:5, schedules:5, breakdowns:5, repairWorkOrders:5 },
   scope: 'New project/site pairs are reference records. Equipment and workflows use the existing approved shared project/site; no assignments are changed.',
@@ -25,12 +25,14 @@ const plan = {
 };
 function guardUrl(value:string|undefined) {
   let url: URL; try { url = new URL(value ?? ''); } catch { throw new Error('A local DATABASE_URL is required.'); }
-  if (!['postgres:','postgresql:'].includes(url.protocol) || url.hostname !== '127.0.0.1' || url.port !== '5433' || url.pathname !== '/astrak_demo') throw new Error('Refusing target: only 127.0.0.1:5433/astrak_demo is allowed.');
+  const review = process.env.ASTRAK_DEMO_EXECUTION_APPROVED === 'astrak_review' && url.hostname.replace('-pooler.', '.') === 'ep-bitter-rice-b3dn3my3.c-4.ap-southeast-1.aws.neon.tech' && url.pathname === '/astrak_review' && url.searchParams.get('sslmode') === 'require';
+  const local = url.hostname === '127.0.0.1' && url.port === '5433' && url.pathname === '/astrak_demo';
+  if (!['postgres:','postgresql:'].includes(url.protocol) || !(local || review)) throw new Error('Refusing target: use the explicitly approved isolated review database or local demo database.');
   if (url.searchParams.has('host') || url.searchParams.has('hostaddr')) throw new Error('Connection host overrides are not allowed.');
 }
 if (process.argv.length === 2 || process.argv.includes('--preview')) { console.log(JSON.stringify(plan,null,2)); process.exit(0); }
 if (process.argv.length !== 3 || process.argv[2] !== '--execute') throw new Error('Use --preview or --execute.');
-if (process.env.ASTRAK_DEMO_EXECUTION_APPROVED !== 'astrak_demo') throw new Error('Execution requires explicit approval and ASTRAK_DEMO_EXECUTION_APPROVED=astrak_demo.');
+if (!['astrak_demo','astrak_review'].includes(process.env.ASTRAK_DEMO_EXECUTION_APPROVED ?? '')) throw new Error('Execution requires an explicitly approved demo target.');
 if (process.env.NODE_ENV === 'production') throw new Error('Production mode is forbidden.');
 const dotenv = await import('dotenv'); dotenv.config({path:resolve('.env')});
 if (process.env.NODE_ENV === 'production') throw new Error('Production mode is forbidden.');
@@ -52,11 +54,11 @@ const db = new PrismaClient(), lockDb = new PrismaClient();
 const hash = (s:string) => createHash('sha256').update(s).digest('hex');
 try {
   const [identity] = await db.$queryRaw<Array<{database:string;address:string;port:number}>>`SELECT current_database() AS database, host(inet_server_addr()) AS address, inet_server_port() AS port`;
-  if (identity?.database !== 'astrak_demo' || identity.address !== '127.0.0.1' || identity.port !== 5433) throw new Error('Connected database identity mismatch.');
+  if (process.env.ASTRAK_DEMO_EXECUTION_APPROVED === 'astrak_review' ? identity?.database !== 'astrak_review' : identity?.database !== 'astrak_demo' || identity.address !== '127.0.0.1' || identity.port !== 5433) throw new Error('Connected database identity mismatch.');
   await assertSchemaCompatible(db);
   const migrations = await db.$queryRaw<Array<{migration_name:string;checksum:string;finished_at:Date|null;rolled_back_at:Date|null}>>`SELECT migration_name, checksum, finished_at, rolled_back_at FROM _prisma_migrations`;
   const dirs = readdirSync(resolve('prisma/migrations'),{withFileTypes:true}).filter(x=>x.isDirectory()).map(x=>x.name);
-  if (migrations.length !== dirs.length || dirs.some(name=>{const rows=migrations.filter(x=>x.migration_name===name);const expected=hash(readFileSync(resolve('prisma/migrations',name,'migration.sql'),'utf8'));return rows.length!==1 || !rows[0].finished_at || rows[0].rolled_back_at || rows[0].checksum!==expected;})) throw new Error('Migration history or checksums differ from the accepted local migrations.');
+  if (migrations.length !== dirs.length || dirs.some(name=>{const rows=migrations.filter(x=>x.migration_name===name);const raw=readFileSync(resolve('prisma/migrations',name,'migration.sql'),'utf8').replace(/^\uFEFF/,'');const lf=raw.replace(/\r\n/g,'\n');const texts=[raw,lf,lf.replace(/\n/g,'\r\n')];const variants=texts.flatMap(text=>[text,text.trimEnd(),`${text.trimEnd()}\n`,`${text.trimEnd()}\r\n`]).flatMap(text=>[text,`\uFEFF${text}`]).map(hash);return rows.length!==1 || !rows[0].finished_at || rows[0].rolled_back_at || !variants.includes(rows[0].checksum);} )) throw new Error('Migration history or checksums differ from the accepted local migrations.');
   const site=await db.site.findFirst({where:{id:siteId,projectId},select:{id:true}});if(!site)throw new Error('Existing scope project/site mismatch.');
   const repo = new PrismaAstrakRepository(db);
   const actors:Record<string,{id:string;cookie:string;csrf:string}> = {};

@@ -11,6 +11,7 @@ export interface ReportExportStorage {
 }
 
 export function localReportExportStorage(directory?: string): ReportExportStorage {
+  if (process.env.VERCEL) throw new ApiError(503, 'EXPORT_STORAGE_UNAVAILABLE', 'Private report export storage is not configured.');
   const root = directory ?? process.env.ASTRAK_REPORT_EXPORT_DIR ?? (process.env.NODE_ENV !== 'production' && process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, 'Astrak', 'report-exports') : undefined);
   if (!root) throw new ApiError(503, 'EXPORT_STORAGE_UNAVAILABLE', 'Private report export storage is not configured.');
   const absolute = resolve(root);

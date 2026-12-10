@@ -33,12 +33,14 @@ import type { WorkOrderRepository } from './maintenance/repository.js';
 import { ApiError } from './http/errors.js';
 import { createSchedulerRouter } from './notifications/scheduler-router.js';
 import './http/types.js';
+import { PostgresRateLimitStore } from './http/postgres-rate-limit-store.js';
 
 const pinoHttp = pinoHttpModule as unknown as (options: Record<string, unknown>) => express.RequestHandler;
 
 export type AppDependencies = { repository: AstrakRepository; workOrders?: WorkOrderRepository; db?: PrismaClient; databaseReady: () => Promise<void>; logger?: pino.Logger; aiProviders?: readonly AIProvider[] };
 
 export function createApp({ repository, workOrders, db, databaseReady, logger = pino({ level: env.LOG_LEVEL, redact: ['req.headers.cookie', 'req.headers.authorization', 'res.headers.set-cookie'] }), aiProviders = [] }: AppDependencies) {
+  if (env.NODE_ENV === 'production' && !db) throw new Error('Production requires a shared database-backed rate limiter.');
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', env.TRUST_PROXY);
@@ -68,6 +70,7 @@ export function createApp({ repository, workOrders, db, databaseReady, logger = 
   });
 
   const generalLimiter = rateLimit({
+    ...(env.NODE_ENV === 'production' && db ? { store: new PostgresRateLimitStore(db, 'general', env.RATE_LIMIT_WINDOW_MS) } : {}),
     windowMs: env.RATE_LIMIT_WINDOW_MS,
     limit: env.RATE_LIMIT_MAX,
     standardHeaders: 'draft-8',
@@ -75,6 +78,7 @@ export function createApp({ repository, workOrders, db, databaseReady, logger = 
     handler: (req, res) => res.status(429).json({ error: { code: 'RATE_LIMITED', message: 'Too many API requests.', requestId: req.requestId } }),
   });
   const authLimiter = rateLimit({
+    ...(env.NODE_ENV === 'production' && db ? { store: new PostgresRateLimitStore(db, 'auth', env.RATE_LIMIT_WINDOW_MS) } : {}),
     windowMs: env.RATE_LIMIT_WINDOW_MS,
     limit: env.AUTH_RATE_LIMIT_MAX,
     standardHeaders: 'draft-8',
