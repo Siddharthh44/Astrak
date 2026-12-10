@@ -5,7 +5,7 @@
   "main": "dist/src/server.js",
   "scripts": {
     "dev": "tsx watch src/server.ts",
-    "build": "prisma generate && tsc -p tsconfig.json",
+    "build": "prisma generate && tsc -p tsconfig.json && esbuild api/index.ts --bundle --platform=node --format=cjs --outfile=dist/api/index.js --external:@prisma/client --external:argon2",
     "start": "node dist/src/server.js",
     "start:worker": "node dist/src/worker.js",
     "test": "vitest run",

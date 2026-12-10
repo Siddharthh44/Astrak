@@ -11,7 +11,7 @@
     "backend": {
       "root": "backend",
       "framework": "express",
-      "entrypoint": "api/index.ts",
+      "entrypoint": "dist/api/index.js",
       "installCommand": "npm ci --include=dev",
       "buildCommand": "npm run build"
     }

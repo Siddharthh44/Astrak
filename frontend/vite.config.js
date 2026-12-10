@@ -3,7 +3,7 @@ import react from '@vitejs/plugin-react';
 
 export default defineConfig(({ command, mode }) => {
   const values = loadEnv(mode, process.cwd(), '');
-  const apiBase = process.env.VITE_API_BASE_URL ?? values.VITE_API_BASE_URL ?? '/api/v1';
+  const apiBase = (process.env.VITE_API_BASE_URL || values.VITE_API_BASE_URL || '/api/v1').replace(/^\uFEFF/, '').trim();
   if (command === 'build' && apiBase !== '/api/v1') {
     throw new Error('Production builds require same-origin VITE_API_BASE_URL=/api/v1.');
   }
