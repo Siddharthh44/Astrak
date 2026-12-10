@@ -64,10 +64,6 @@ export function Topbar({ onToggleMobile }) {
           <ChevronRight size={14} style={{ color: 'var(--color-text-muted)' }} />
           <span style={{ fontWeight: 600, color: 'var(--color-text-primary)' }}>{pageTitle}</span>
         </nav>
-
-        <span className="env-pill" title="Demonstration environment using isolated review database">
-          Demo Environment
-        </span>
       </div>
 
       <div className="topbar-right">
