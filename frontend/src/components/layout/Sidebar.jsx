@@ -2,7 +2,7 @@ import React from 'react';
 import { NavLink } from 'react-router-dom';
 import { useAuth } from '../../auth/useAuth';
 import { PERMISSIONS } from '../../auth/permissions';
-import { HUMAN_ROLES } from '../../utils/constants';
+import logoImg from '../../assets/logo.png';
 import {
   LayoutDashboard,
   Truck,
@@ -24,7 +24,7 @@ import {
 } from 'lucide-react';
 
 export function Sidebar({ collapsed, isMobileOpen, onCloseMobile }) {
-  const { role, hasPermission } = useAuth();
+  const { hasPermission } = useAuth();
 
   // Navigation definition organized by section with role/permission filters
   const navSections = [
@@ -32,7 +32,7 @@ export function Sidebar({ collapsed, isMobileOpen, onCloseMobile }) {
       title: 'Overview',
       items: [
         { label: 'Dashboard', path: '/dashboard', icon: LayoutDashboard },
-        { label: 'Notifications', path: '/notifications', icon: Bell },
+        { label: 'Notifications', path: '/notifications', icon: Bell, permission: PERMISSIONS.NOTIFICATIONS_READ },
       ],
     },
     {
@@ -41,6 +41,7 @@ export function Sidebar({ collapsed, isMobileOpen, onCloseMobile }) {
         { label: 'Equipment Master', path: '/equipment', icon: Truck, permission: PERMISSIONS.EQUIPMENT_READ },
         { label: 'Projects', path: '/projects', icon: Briefcase, permission: PERMISSIONS.PROJECTS_READ },
         { label: 'Sites & Yards', path: '/sites', icon: MapPin, permission: PERMISSIONS.SITES_READ },
+        { label: 'Attachments', path: '/attachments', icon: FileText, anyPermission: [PERMISSIONS.ATTACHMENTS_READ, PERMISSIONS.ATTACHMENTS_UPLOAD] },
       ],
     },
     {
@@ -70,7 +71,8 @@ export function Sidebar({ collapsed, isMobileOpen, onCloseMobile }) {
     {
       title: 'Administration',
       items: [
-        { label: 'User & Role Access', path: '/admin/users', icon: Users, role: HUMAN_ROLES.ADMINISTRATOR },
+        { label: 'User & Role Access', path: '/admin/users', icon: Users, permission: PERMISSIONS.USERS_MANAGE },
+        { label: 'Historical Imports', path: '/admin/imports', icon: FileText, permission: PERMISSIONS.SETTINGS_MANAGE },
         { label: 'Audit Trail', path: '/admin/audit', icon: ShieldCheck, permission: PERMISSIONS.AUDIT_READ },
       ],
     },
@@ -80,7 +82,7 @@ export function Sidebar({ collapsed, isMobileOpen, onCloseMobile }) {
     <aside className={`app-sidebar ${collapsed ? 'collapsed' : ''} ${isMobileOpen ? 'mobile-open' : ''}`}>
       <div className="sidebar-header">
         <NavLink to="/dashboard" className="sidebar-brand" onClick={onCloseMobile}>
-          <div className="brand-icon">A</div>
+          <img src={logoImg} alt="Astrak" className="brand-logo" />
           {!collapsed && <span>Astrak</span>}
         </NavLink>
       </div>
@@ -89,8 +91,8 @@ export function Sidebar({ collapsed, isMobileOpen, onCloseMobile }) {
         {navSections.map((section) => {
           // Filter items based on permissions/roles
           const visibleItems = section.items.filter((item) => {
-            if (item.role && role !== item.role) return false;
             if (item.permission && !hasPermission(item.permission)) return false;
+            if (item.anyPermission && !item.anyPermission.some(hasPermission)) return false;
             return true;
           });
 

@@ -2,7 +2,7 @@ import { Router } from 'express';
 import type { AstrakRepository } from '../auth/repository.js';
 import { requireAuth, requireCsrf, requirePermission, requireRole } from '../auth/middleware.js';
 import { badRequest, forbidden, notFound } from '../http/errors.js';
-import { equipmentIdParams, readingCreateSchema, readingIdParams, readingListQuerySchema, verifyReadingSchema } from '../http/schemas.js';
+import { equipmentIdParams, hourReadingIdParams, meterEventCreateSchema, meterEventParams, readingCorrectionSchema, readingCreateSchema, readingIdParams, readingListQuerySchema, verifyReadingSchema } from '../http/schemas.js';
 import { validate } from '../http/validation.js';
 
 const uuid = (value: string) => value;
@@ -21,9 +21,23 @@ function readingDto(reading: any) {
     status: reading.status,
     source: reading.source,
     remarks: reading.remarks,
-    supersedesReadingId: null,
-    correctionReason: null,
+    supersedesReadingId: reading.supersedesReadingId ?? null,
+    correctionReason: reading.correctionReason ?? null,
     createdAt: reading.createdAt.toISOString(),
+  };
+}
+function meterEventDto(event: any) {
+  return {
+    id: event.id,
+    equipmentId: event.equipmentId,
+    kind: event.kind,
+    occurredAt: event.occurredAt.toISOString(),
+    oldMeterValue: event.oldMeterValue,
+    newMeterValue: event.newMeterValue,
+    reason: event.reason,
+    evidenceAttachmentIds: event.evidenceAttachmentIds ?? [],
+    recordedById: event.recordedById,
+    createdAt: event.createdAt.toISOString(),
   };
 }
 function meta(requestId: string, page: number, pageSize: number, total: number) {
@@ -74,5 +88,31 @@ export function createReadingsRouter(repository: AstrakRepository) {
     const result = await repository.verifyReading(readingId, actor.id, decision, actor, reason ?? null, req.requestId);
     res.json({ data: readingDto(result), meta: { requestId: req.requestId } });
   });
+
+  router.post('/hour-readings/:readingId/corrections', auth, requirePermission('readings.correct'), requireCsrf, validate('params', hourReadingIdParams), validate('body', readingCorrectionSchema), async (req, res) => {
+    const { readingId } = res.locals.validated.params as { readingId: string };
+    const body = res.locals.validated.body as { correctedHours: number; reason: string; readAt?: string };
+    const result = await repository.correctReading(readingId, req.actor!, {
+      correctedHours: body.correctedHours,
+      reason: body.reason,
+      ...(body.readAt ? { readAt: new Date(body.readAt) } : {}),
+    }, req.requestId);
+    res.status(201).json({ data: readingDto(result), meta: { requestId: req.requestId } });
+  });
+
+  router.post('/equipment/:equipmentId/meter-events', auth, requirePermission('readings.correct'), requireCsrf, validate('params', meterEventParams), validate('body', meterEventCreateSchema), async (req, res) => {
+    const { equipmentId } = res.locals.validated.params as { equipmentId: string };
+    const body = res.locals.validated.body as { kind: 'RESET' | 'REPLACEMENT'; occurredAt: string; oldMeterValue: number; newMeterValue: number; reason: string; evidenceAttachmentIds?: string[] };
+    const result = await repository.recordMeterEvent(equipmentId, req.actor!, {
+      kind: body.kind,
+      occurredAt: new Date(body.occurredAt),
+      oldMeterValue: body.oldMeterValue,
+      newMeterValue: body.newMeterValue,
+      reason: body.reason,
+      evidenceAttachmentIds: body.evidenceAttachmentIds,
+    }, req.requestId);
+    res.status(201).json({ data: meterEventDto(result), meta: { requestId: req.requestId } });
+  });
+
   return router;
 }

@@ -1,18 +1,20 @@
 import React, { useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../../auth/useAuth';
-import { mockUsers } from '../../mocks/users.mock';
-import { ROLE_LABELS, ROLE_DESCRIPTIONS } from '../../utils/constants';
-import { Lock, Mail, ArrowRight, ShieldCheck } from 'lucide-react';
+import logoImg from '../../assets/logo.png';
+import { Lock, Mail, ArrowRight, ShieldCheck, CheckCircle } from 'lucide-react';
 
 export function LoginPage() {
-  const { login, switchDemoRole } = useAuth();
+  const { login } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const from = location.state?.from?.pathname || '/dashboard';
 
-  const [email, setEmail] = useState('director@cemindia.demo');
-  const [password, setPassword] = useState('Password123!');
+  const defaultEmail = '';
+  const defaultPassword = '';
+
+  const [email, setEmail] = useState(defaultEmail);
+  const [password, setPassword] = useState(defaultPassword);
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(false);
 
@@ -30,13 +32,6 @@ export function LoginPage() {
     }
   };
 
-  const handleDemoSelect = async (user) => {
-    setEmail(user.email);
-    setPassword('Password123!');
-    await switchDemoRole(user.id);
-    navigate(from, { replace: true });
-  };
-
   return (
     <div
       style={{
@@ -48,28 +43,20 @@ export function LoginPage() {
         padding: '1.5rem',
       }}
     >
-      <div style={{ maxWidth: '440px', width: '100%' }}>
+      <div style={{ maxWidth: '460px', width: '100%' }}>
         {/* Brand Header */}
         <div style={{ textAlign: 'center', marginBottom: '2rem' }}>
-          <div
+          <img
+            src={logoImg}
+            alt="Astrak"
             style={{
-              width: '48px',
-              height: '48px',
-              borderRadius: 'var(--radius-lg)',
-              background: 'linear-gradient(135deg, #1d4ed8 0%, #3b82f6 100%)',
-              color: '#fff',
-              fontSize: '1.75rem',
-              fontWeight: 800,
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
+              height: '52px',
+              objectFit: 'contain',
               marginBottom: '1rem',
-              boxShadow: 'var(--shadow-md)',
+              filter: 'drop-shadow(0 2px 4px rgba(0,0,0,0.1))',
             }}
-          >
-            A
-          </div>
-          <h1 style={{ fontSize: '1.5rem', fontWeight: 700, color: 'var(--color-text-primary)' }}>
+          />
+          <h1 style={{ fontSize: '1.75rem', fontWeight: 800, color: 'var(--color-text-primary)', letterSpacing: '-0.02em' }}>
             Astrak Operations Platform
           </h1>
           <p style={{ fontSize: '0.875rem', color: 'var(--color-text-secondary)', marginTop: '0.25rem' }}>
@@ -86,7 +73,9 @@ export function LoginPage() {
             }}
           >
             <ShieldCheck size={14} style={{ color: 'var(--color-status-available-text)' }} />
-            <span>Secure Server Session Cookies & CSRF Enforced</span>
+            <span>
+              Connected to Astrak backend
+            </span>
           </div>
         </div>
 
@@ -137,7 +126,7 @@ export function LoginPage() {
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="name@cemindia.demo"
+                  placeholder="name@example.test"
                   style={{
                     width: '100%',
                     padding: '0.625rem 0.75rem 0.625rem 2.25rem',
@@ -205,51 +194,7 @@ export function LoginPage() {
           </form>
         </div>
 
-        {/* Quick Demo Role Logins */}
-        <div className="card" style={{ padding: '1.25rem' }}>
-          <div
-            style={{
-              fontSize: '0.75rem',
-              fontWeight: 700,
-              textTransform: 'uppercase',
-              letterSpacing: '0.05em',
-              color: 'var(--color-text-muted)',
-              marginBottom: '0.75rem',
-            }}
-          >
-            Phase F1 Demo Personas (All 6 Canonical Roles)
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-            {mockUsers.map((u) => (
-              <button
-                key={u.id}
-                onClick={() => handleDemoSelect(u)}
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  padding: '0.5rem 0.75rem',
-                  borderRadius: 'var(--radius-md)',
-                  backgroundColor: 'var(--color-surface-hover)',
-                  border: '1px solid var(--color-border)',
-                  textAlign: 'left',
-                  cursor: 'pointer',
-                  transition: 'background-color 0.15s ease',
-                }}
-              >
-                <div>
-                  <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--color-text-primary)' }}>
-                    {ROLE_LABELS[u.role]} — {u.fullName}
-                  </div>
-                  <div style={{ fontSize: '0.7rem', color: 'var(--color-text-muted)' }}>
-                    {ROLE_DESCRIPTIONS[u.role]}
-                  </div>
-                </div>
-                <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--color-primary)' }}>Select →</span>
-              </button>
-            ))}
-          </div>
-        </div>
+
       </div>
     </div>
   );

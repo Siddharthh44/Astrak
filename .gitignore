@@ -51,3 +51,39 @@ skills-lock.json
 
 # Project correspondence not needed for development
 docs/official_project_letter.*
+
+# Local agent state, private credentials, and generated analysis
+.claude/
+.windsurf/
+graphify-out/
+docs/*credentials*.local.*
+**/*credential*.local.*
+**/*secret*.local.*
+
+# Private runtime data, backups, and generated report exports
+.vercel/
+**/attachment-quarantine/
+**/report-exports/
+**/private-storage/
+**/uploads/
+*.bak
+*.dump.sql
+*backup*.sql
+*dump*.sql
+*.sql.zip
+*.sql.zst
+*.sql.bz2
+*.sql.xz
+# Separate generated Figma Make sample application; not the live product.
+figma-export/
+# Environment-specific database administration and evidence stay local.
+backend/prisma/reset-development.ts
+backend/prisma/verify-development-runtime.ts
+backend/scripts/verify-deployment-readonly.ts
+docs/implementation/DATABASE_VERIFICATION_REPORT.md
+docs/implementation/NEON_REVIEW_DATABASE_REPORT.md
+docs/implementation/BACKEND_PHASE_5_REPORT.md
+docs/implementation/BACKEND_PHASE_6_REPORT.md
+docs/implementation/BACKEND_PHASE_7_REPORT.md
+docs/implementation/PHASE_7_DEVELOPMENT_EVIDENCE.json
+.github/copilot-instructions.md

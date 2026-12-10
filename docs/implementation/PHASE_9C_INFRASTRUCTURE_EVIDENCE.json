@@ -1,0 +1,238 @@
+{
+  "status": "ACCEPTED_LOCAL_WITH_DOCUMENTED_OPERATIONAL_LIMITS",
+  "target": "127.0.0.1:5433/astrak_phase7b_regression_test",
+  "database": "PostgreSQL 19; exact local loopback identity verified",
+  "migrationChecksumsVerified": 14,
+  "infrastructureAcceptance": {
+    "status": "PASS_WITH_DOCUMENTED_IMPORT_RETRY_POLICY_DEPENDENCY",
+    "focusedRun": {
+      "files": 2,
+      "passed": 23,
+      "failed": 0,
+      "skipped": 0,
+      "runner": "scripts/run-db-integration.mjs --phase9-worker-process-only"
+    },
+    "importHttpAndWorker": {
+      "file": "test/phase9-imports.integration.test.ts",
+      "passed": 15,
+      "failed": 0,
+      "skipped": 0,
+      "httpSubmission": "HTTP 202; persisted job polled over authenticated HTTP until worker completion",
+      "workerProcess": "Dedicated src/imports/main.ts entry point started, normally polled, processed queued work and shut down cleanly through its lifecycle IPC control; exit code 0",
+      "persistedEvidence": [
+        "Imported project and row",
+        "terminal status and row counters",
+        "completion audit event",
+        "idempotent replay",
+        "non-owner job denial"
+      ],
+      "recoveryAndConcurrency": [
+        "transaction timeout rolls back and leaves QUEUED work retryable",
+        "actual worker process interruption rolls back partial rows and recovers once",
+        "independent claims prevent duplicate processing",
+        "replay creates no duplicate business row"
+      ],
+      "inputLimits": {
+        "maxUploadBytes": 5242880,
+        "oversizeUpload": "HTTP 413 FILE_TOO_LARGE; no validation persisted",
+        "maxDataRows": 10000,
+        "testedDataRows": 10001,
+        "overRowLimit": "HTTP 413 FILE_TOO_LARGE; no validation persisted"
+      },
+      "processingTimeout": {
+        "productionTransactionTimeoutMs": 300000,
+        "reducedInjectedTimeoutMs": 250,
+        "hookDurationMs": 750,
+        "result": "transaction rolled back, job stayed QUEUED with PENDING row, normal retry completed once"
+      },
+      "retryPolicy": "No per-job attempt counter or retry cap exists in the current ImportBatch schema. Transient worker errors leave the job QUEUED for the normal five-second poll; deterministic validation/reference failures become FAILED. No new retry policy was introduced."
+    },
+    "reportWorkerAndBudgets": {
+      "file": "test/phase9-report-jobs.integration.test.ts",
+      "passed": 8,
+      "failed": 0,
+      "skipped": 0,
+      "workerProcess": "Dedicated src/reports/main.ts entry point started, claimed and completed persisted work, HTTP polling and download succeeded, audit was written, and IPC shutdown exited cleanly with code 0",
+      "productionBudgets": {
+        "maxBytes": 67108864,
+        "maxDurationMs": 120000,
+        "maxRows": {
+          "CSV": 250000,
+          "XLSX": 100000,
+          "PDF": 50000
+        }
+      },
+      "reducedBudgetEvidence": {
+        "rowLimit": "CSV, XLSX and PDF each failed safely at injected maxRows=1",
+        "byteLimit": "XLSX failed safely at injected maxBytes=64",
+        "timeLimit": "CSV exceeded injected 1ms clock budget after output began and persisted EXPORT_TIME_LIMIT"
+      },
+      "cleanup": "All row, byte and time failures left status FAILED, storageKey and sizeBytes null; storage directory matched its pre-test file list",
+      "retry": "Explicit export retries capped at three attempts; time-limit failures are retryable; row- and byte-limit failures are not",
+      "claimRecovery": "Stale claims are requeued after the existing five-minute recovery threshold; fencing preserves the winning output and single completion audit",
+      "concurrency": "Two independent processors cannot claim the same running export; stale-worker fencing verified"
+    },
+    "temporaryOutput": "Report files use the existing private temporary storage fixture; partial outputs were removed after byte and time budget failures. Import validation persists bounded payloads in PostgreSQL and rejected oversize uploads create no validation rows.",
+    "limitations": [
+      "Import attempts do not have a configured maximum; no speculative retry cap was added.",
+      "Local process evidence does not represent hosted worker infrastructure or multi-host deployment."
+    ]
+  },
+  "largeExportHttp": {
+    "testFile": "test/phase9-large-export.integration.test.ts",
+    "historicalMeasuredResult": {
+      "passed": 2,
+      "failed": 0,
+      "skipped": 0,
+      "fixtureRows": 25001,
+      "http202Formats": [
+        "CSV",
+        "XLSX",
+        "PDF"
+      ],
+      "verifiedRowsEach": 25001,
+      "synchronousBoundaryRows": 25000,
+      "synchronousStatus": 200,
+      "paginationIntegrity": "unique ordered identifiers and boundary positions verified",
+      "pdf": "pypdf parsed all identifiers and multiple pages"
+    }
+  },
+  "reportAuthorizationFollowup": {
+    "historicalMeasuredResult": {
+      "files": 2,
+      "passed": 10,
+      "failed": 0,
+      "skipped": 0,
+      "cases": [
+        "permission revoked before processing",
+        "site revoked before processing",
+        "permission revoked during processing",
+        "permission revoked before download",
+        "suspended account",
+        "site scope reduced before download",
+        "stale worker fencing"
+      ]
+    }
+  },
+  "build": "PASS",
+  "prismaValidation": "PASS",
+  "prismaClientGeneration": "PASS",
+  "latestFullSuite": {
+    "files": 53,
+    "note": "Guarded PostgreSQL full regression. Focused and verification groups overlap and are not added.",
+    "passed": 531,
+    "skipped": 0,
+    "failed": 0
+  },
+  "verificationGroups": {
+    "openApiBehavior": {
+      "files": 1,
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0
+    },
+    "aiPostgreSql": {
+      "files": 1,
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0
+    },
+    "schemaReadiness": {
+      "files": 1,
+      "passed": 4,
+      "failed": 0,
+      "skipped": 0
+    },
+    "connectionPolicy": {
+      "files": 1,
+      "passed": 3,
+      "failed": 0,
+      "skipped": 0
+    },
+    "workerSchedulerAdapters": {
+      "files": 4,
+      "passed": 15,
+      "failed": 0,
+      "skipped": 0
+    },
+    "authenticatedApiSmoke": {
+      "files": 1,
+      "passed": 18,
+      "failed": 0,
+      "skipped": 0
+    },
+    "note": "These verification groups were run separately by the guarded runner and overlap the full-suite total."
+  },
+  "historicalResults": {
+    "previousFullSuites": [
+      {
+        "files": 47,
+        "passed": 492,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "files": 52,
+        "passed": 525,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "files": 53,
+        "passed": 528,
+        "failed": 0,
+        "skipped": 0
+      }
+    ],
+    "importValidationFollowup": {
+      "tests": 8,
+      "trueProcessRestart": "NOT VERIFIED at that checkpoint",
+      "cleanupConcurrency": "NOT VERIFIED at that checkpoint"
+    },
+    "importCleanupContinuation": {
+      "existingTests": 8,
+      "processRestartTest": "NOT RUN at that checkpoint",
+      "cleanupRaceTest": "NOT RUN at that checkpoint",
+      "cleanupEligibilityTest": "NOT RUN at that checkpoint"
+    }
+  },
+  "finalRegressionStatus": "PASS; 531 passed, 0 failed, 0 skipped across 53 files",
+  "remaining": [
+    "Import transient failures retain existing five-second polling with no per-job attempt cap; determine a retry policy before hosted worker deployment.",
+    "Password recovery, notification settings, live AI, CLEAN attachment release, hosted workers, corporate SSO, recovery/PITR and remote deployment retain documented approval dependencies.",
+    "This evidence represents local PostgreSQL 19 and does not assert hosted or multi-host infrastructure behavior."
+  ],
+  "migrationHistoryVerified": {
+    "result": "Exact PostgreSQL 19 loopback database identity and all applied migration checksums verified by the guarded runner.",
+    "count": 14
+  },
+  "apiVerification": {
+    "classA": 120,
+    "mounted": 129,
+    "focusedRun": {
+      "runner": "scripts/run-db-integration.mjs --phase9-api-b-gaps-only",
+      "passed": 18,
+      "failed": 0,
+      "files": 2,
+      "skipped": 0,
+      "note": "Includes direct PostgreSQL HTTP behavior and OpenAPI response-schema checks for 13 implemented operations, import job polling, and safe unavailable password recovery responses."
+    },
+    "explicitlyUnavailableOrUnmounted": 4,
+    "totalOperations": 133,
+    "classC": 0,
+    "classD": 13,
+    "classE": 0,
+    "classB": 0
+  },
+  "crossModuleLifecycle": {
+    "failed": 0,
+    "runner": "scripts/run-db-integration.mjs --phase9-lifecycle-only",
+    "passed": 1,
+    "file": "test/phase9-complete-equipment-lifecycle.integration.test.ts",
+    "files": 1,
+    "skipped": 0,
+    "covers": [
+      "Requirement through matching, allocation, movement, deployment, operating hours, preventive maintenance, verified work order, release, timeline, reports and audit"
+    ]
+  }
+}

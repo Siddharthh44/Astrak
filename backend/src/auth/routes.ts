@@ -8,6 +8,7 @@ import { loginSchema } from '../http/schemas.js';
 import { validate } from '../http/validation.js';
 import { requireAuth, requireCsrf } from './middleware.js';
 import { unauthenticated } from '../http/errors.js';
+import { normalizeEmail } from './corporate-policy.js';
 
 const dummyHash = '$argon2id$v=19$m=65536,t=3,p=1$b6k7lPJ2kdJ0IL2DsAV3Wg$nJLwWVkDGHkTSJuVEEJwE6166uCYoTH8XzO3awEZPTU';
 function userResponse(user: SessionUser) {
@@ -34,9 +35,9 @@ export function createAuthRouter(repository: AstrakRepository) {
 
   router.post('/login', validate('body', loginSchema), async (req, res) => {
     const body = req.body as { email: string; password: string };
-    const user = await repository.findUserByEmail(body.email.toLowerCase());
+    const user = await repository.findUserByEmail(normalizeEmail(body.email));
     const valid = await argon2.verify(user?.passwordHash ?? dummyHash, body.password).catch(() => false);
-    if (!user || !valid || user.status !== 'ACTIVE') throw unauthenticated();
+    if (!user || !valid || user.status !== 'ACTIVE' || (user.authMode ?? 'LOCAL') !== 'LOCAL') throw unauthenticated();
 
     const now = new Date();
     const absoluteExpiresAt = new Date(now.getTime() + env.SESSION_ABSOLUTE_HOURS * 60 * 60_000);

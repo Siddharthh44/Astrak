@@ -1,8 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { NavLink } from 'react-router-dom';
 import { useAuth } from '../../auth/useAuth';
-import { ROLE_LABELS, HUMAN_ROLES } from '../../utils/constants';
-import { mockUsers } from '../../mocks/users.mock';
+import { ROLE_LABELS } from '../../utils/constants';
 import { notificationsApi } from '../../api/notifications.api';
 import {
   Menu,
@@ -10,21 +10,12 @@ import {
   Moon,
   Bell,
   LogOut,
-  ChevronDown,
-  UserCheck,
 } from 'lucide-react';
 
 export function Topbar({ onToggleMobile }) {
-  const { user, role, theme, toggleTheme, logout, switchDemoRole } = useAuth();
-  const [unreadCount, setUnreadCount] = useState(0);
-  const [isRoleMenuOpen, setIsRoleMenuOpen] = useState(false);
-
-  useEffect(() => {
-    notificationsApi.getUnreadCount().then((res) => {
-      setUnreadCount(res.data?.data?.unreadCount || 0);
-    });
-  }, []);
-
+  const { user, role, theme, toggleTheme, logout, hasPermission } = useAuth();
+  const { data: unreadResponse, isError: unreadError } = useQuery({ queryKey: ['notifications', 'count'], queryFn: () => notificationsApi.getUnreadCount(), enabled: hasPermission('notifications.read'), staleTime: 60_000, refetchInterval: 60_000 });
+  const unreadCount = unreadResponse?.data?.data?.unreadCount ?? 0;
   return (
     <header className="app-topbar">
       <div className="topbar-left">
@@ -49,66 +40,6 @@ export function Topbar({ onToggleMobile }) {
       </div>
 
       <div className="topbar-right">
-        {/* Quick Role Switcher for Phase F1 Evaluation */}
-        <div style={{ position: 'relative' }}>
-          <button
-            className="btn btn-secondary btn-sm"
-            style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', borderColor: 'var(--color-primary-border)' }}
-            onClick={() => setIsRoleMenuOpen((prev) => !prev)}
-            title="Switch demo persona to test role-specific dashboards & permissions"
-          >
-            <UserCheck size={14} style={{ color: 'var(--color-primary)' }} />
-            <span style={{ fontWeight: 600 }}>{ROLE_LABELS[role] || role}</span>
-            <ChevronDown size={14} />
-          </button>
-
-          {isRoleMenuOpen && (
-            <div
-              className="card"
-              style={{
-                position: 'absolute',
-                top: '100%',
-                right: 0,
-                marginTop: '0.5rem',
-                minWidth: '260px',
-                padding: '0.5rem',
-                zIndex: 50,
-                boxShadow: 'var(--shadow-lg)',
-              }}
-            >
-              <div style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--color-text-muted)', padding: '0.5rem' }}>
-                SWITCH EVALUATION ROLE (ALL 6 PRESERVED)
-              </div>
-              {mockUsers.map((u) => (
-                <button
-                  key={u.id}
-                  style={{
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: 'flex-start',
-                    width: '100%',
-                    padding: '0.5rem 0.75rem',
-                    borderRadius: 'var(--radius-md)',
-                    textAlign: 'left',
-                    backgroundColor: u.role === role ? 'var(--color-primary-light)' : 'transparent',
-                    color: u.role === role ? 'var(--color-primary)' : 'var(--color-text-primary)',
-                    cursor: 'pointer',
-                  }}
-                  onClick={() => {
-                    switchDemoRole(u.id);
-                    setIsRoleMenuOpen(false);
-                  }}
-                >
-                  <span style={{ fontWeight: 600, fontSize: '0.8125rem' }}>{ROLE_LABELS[u.role]}</span>
-                  <span style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>
-                    {u.fullName} ({u.email})
-                  </span>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-
         {/* Theme Toggle */}
         <button
           className="btn-icon"
@@ -123,10 +54,10 @@ export function Topbar({ onToggleMobile }) {
           to="/notifications"
           className="btn-icon"
           style={{ position: 'relative' }}
-          title="Notifications & 250h Alerts"
+          title={unreadError ? 'Notification count unavailable' : 'Notifications'}
         >
           <Bell size={18} />
-          {unreadCount > 0 && (
+          {(unreadCount > 0 || unreadError) && (
             <span
               style={{
                 position: 'absolute',
@@ -144,7 +75,7 @@ export function Topbar({ onToggleMobile }) {
                 justifyContent: 'center',
               }}
             >
-              {unreadCount}
+              {unreadError ? '?' : unreadCount}
             </span>
           )}
         </NavLink>

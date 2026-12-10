@@ -9,18 +9,23 @@ export type MaintenanceSummary = {
   nextThreshold: number | null;
   alertLevel: 'NORMAL' | 'UPCOMING' | 'DUE' | 'OVERDUE' | null;
   maintenanceInProgress: boolean;
+  upcomingAtOrBelowHours: number | null;
 };
 
-export function calculateMaintenanceSummary(equipment: EquipmentRecord, upcomingAtOrBelowHours = 50, maintenanceInProgress = false): MaintenanceSummary {
+export function calculateMaintenanceSummary(equipment: EquipmentRecord, upcomingAtOrBelowHours = equipment.upcomingAtOrBelowHours ?? 50, maintenanceInProgress = false): MaintenanceSummary {
+  const interval = equipment.maintenanceIntervalHours > 0 ? equipment.maintenanceIntervalHours : 250;
+  if (equipment.latestVerifiedHours === null || equipment.lastMaintenanceHours === null) {
+    return {
+      currentVerifiedHours: equipment.latestVerifiedHours, lastMaintenanceHours: equipment.lastMaintenanceHours,
+      intervalHours: interval, hoursSinceMaintenance: null, hoursUntilNextMaintenance: null, nextThreshold: null,
+      alertLevel: null, maintenanceInProgress, upcomingAtOrBelowHours
+    };
+  }
   const current = equipment.latestVerifiedHours;
   const baseline = equipment.lastMaintenanceHours;
-  const interval = equipment.maintenanceIntervalHours > 0 ? equipment.maintenanceIntervalHours : 250;
-  if (current === null || baseline === null) {
-    return { currentVerifiedHours: current, lastMaintenanceHours: baseline, intervalHours: interval, hoursSinceMaintenance: null, hoursUntilNextMaintenance: null, nextThreshold: null, alertLevel: null, maintenanceInProgress };
-  }
   const nextThreshold = baseline + interval;
   const since = current - baseline;
   const until = nextThreshold - current;
   const alertLevel = until < 0 ? 'OVERDUE' : until === 0 ? 'DUE' : until <= upcomingAtOrBelowHours ? 'UPCOMING' : 'NORMAL';
-  return { currentVerifiedHours: current, lastMaintenanceHours: baseline, intervalHours: interval, hoursSinceMaintenance: since, hoursUntilNextMaintenance: until, nextThreshold, alertLevel, maintenanceInProgress };
+  return { currentVerifiedHours: current, lastMaintenanceHours: baseline, intervalHours: interval, hoursSinceMaintenance: since, hoursUntilNextMaintenance: until, nextThreshold, alertLevel, maintenanceInProgress, upcomingAtOrBelowHours };
 }

@@ -1,24 +1,2 @@
-import React from 'react';
-import { Bot, Sparkles, MessageSquare } from 'lucide-react';
-
-export function AIAssistantPage() {
-  return (
-    <div>
-      <div style={{ marginBottom: '1.5rem' }}>
-        <h1 style={{ fontSize: '1.5rem', fontWeight: 700 }}>AI Natural-Language Operations Assistant</h1>
-        <p style={{ color: 'var(--color-text-secondary)', fontSize: '0.875rem' }}>
-          Grounded decision support, multi-provider failover, and permission-scoped operational queries
-        </p>
-      </div>
-
-      <div className="card" style={{ padding: '2rem', textAlign: 'center' }}>
-        <Bot size={36} style={{ color: 'var(--color-primary)', margin: '0 auto 1rem' }} />
-        <h3 style={{ fontSize: '1.125rem', fontWeight: 600 }}>Astrak AI Orchestrator</h3>
-        <p style={{ color: 'var(--color-text-secondary)', maxWidth: '550px', margin: '0.5rem auto 1.5rem' }}>
-          Answers operational questions with grounded database evidence, generates tables & charts, and respects user role scopes without bypassing approvals or safety rules.
-        </p>
-        <span className="status-badge ALLOCATED">Phase F1 Foundation Ready</span>
-      </div>
-    </div>
-  );
-}
+import React,{useState} from 'react';import {useQuery,useMutation,useQueryClient} from '@tanstack/react-query';import {apiClient} from '../../api/client';import {useAuth} from '../../auth/useAuth';
+export function AIAssistantPage(){const {hasPermission}=useAuth(),qc=useQueryClient();const [question,setQuestion]=useState(''),[page,setPage]=useState(1),[id,setId]=useState('');const status=useQuery({queryKey:['ai-provider-status'],queryFn:()=>apiClient.get('/ai/provider-status'),enabled:hasPermission('ai.configure')});const history=useQuery({queryKey:['ai-history',page],queryFn:()=>apiClient.get('/ai/interactions',{params:{page,pageSize:20}})});const detail=useQuery({queryKey:['ai-interaction',id],queryFn:()=>apiClient.get(`/ai/interactions/${id}`),enabled:!!id});const ask=useMutation({mutationFn:()=>apiClient.post('/ai/operations-assistant',{question}),onSuccess:()=>qc.invalidateQueries({queryKey:['ai-history']})});const rows=history.data?.data?.data||[];return <div><h1>AI Operations Assistant</h1><p>AI output depends on an enabled, approved provider and does not approve operational actions.</p>{hasPermission('ai.configure')&&<section className="card"><h2>Provider status</h2>{status.isLoading?<p>Loading…</p>:status.error?<p role="alert">Provider status unavailable.</p>:!status.data?.data?.data?.providers?.length?<p>No configured providers are available.</p>:<pre style={{whiteSpace:'pre-wrap'}}>{JSON.stringify(status.data.data.data,null,2)}</pre>}</section>}<form className="card" onSubmit={e=>{e.preventDefault();ask.mutate()}}><label>Question <textarea required maxLength="4000" value={question} onChange={e=>setQuestion(e.target.value)}/></label><button disabled={ask.isPending}>Ask</button>{ask.isPending?<p>Loading…</p>:ask.error?<p role="alert">{ask.error.response?.data?.error?.message||'AI provider unavailable.'}</p>:ask.data&&<pre style={{whiteSpace:'pre-wrap'}}>{JSON.stringify(ask.data.data?.data,null,2)}</pre>}</form><section className="card"><h2>Interaction history</h2><p>History is scoped and expires; full prompts are not stored.</p>{history.isLoading?<p>Loading…</p>:history.error?<p role="alert">Interaction history unavailable.</p>:!rows.length?<p>No interactions found.</p>:rows.map(r=><div key={r.id}><button onClick={()=>setId(r.id)}>{r.task} — {r.status} — {r.createdAt}</button></div>)}<button disabled={page<=1} onClick={()=>setPage(page-1)}>Previous</button> Page {page} <button disabled={page>=(history.data?.data?.meta?.totalPages||1)} onClick={()=>setPage(page+1)}>Next</button>{id&&(detail.isLoading?<p>Loading detail…</p>:detail.error?<p role="alert">Interaction unavailable.</p>:<pre style={{whiteSpace:'pre-wrap'}}>{JSON.stringify(detail.data?.data?.data,null,2)}</pre>)}</section></div>}

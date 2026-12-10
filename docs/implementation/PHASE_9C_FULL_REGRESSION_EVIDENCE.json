@@ -1,0 +1,76 @@
+{
+  "target": "127.0.0.1:5433/astrak_phase7b_regression_test",
+  "postgresMajor": 19,
+  "migrationsVerified": 14,
+  "build": "PASS",
+  "command": "node scripts/run-db-integration.mjs --full-suite-only",
+  "exitCode": 0,
+  "fullSuite": {
+    "skipped": 0,
+    "passed": 531,
+    "failed": 0,
+    "files": 53
+  },
+  "separateOverlappingFocusedGroups": {
+    "openapi": 1,
+    "readiness": 4,
+    "connectionPolicy": 3,
+    "note": "Each group overlaps fullSuite; none are added to its count.",
+    "workerScheduler": 15,
+    "authenticatedSmoke": 18,
+    "aiPostgres": 1
+  },
+  "acceptance": "PASS_WITH_DOCUMENTED_OPERATIONAL_LIMITS",
+  "notes": [
+    "Final guarded run used the approved PostgreSQL 19 loopback regression database and verified all 14 migration checksums.",
+    "Historical import and report worker lifecycle, recovery, and processing tests are included in the full regression.",
+    "Local MVP acceptance passed; hosted worker retry cap is an operational policy decision.",
+    "Focused test results overlap the fullSuite total and are never added to it."
+  ],
+  "evidenceDate": "2026-12-09",
+  "prismaValidation": "PASS",
+  "prismaClientGeneration": "PASS",
+  "apiInventory": {
+    "classE": 0,
+    "classC": 0,
+    "classB": 0,
+    "mounted": 129,
+    "classD": 13,
+    "documentedOperations": 133,
+    "classA": 120
+  },
+  "focusedApiWorkerRun": {
+    "passed": 18,
+    "runner": "node scripts/run-db-integration.mjs --phase9-api-b-gaps-only",
+    "files": 2,
+    "skipped": 0,
+    "failed": 0,
+    "note": "Overlaps fullSuite; counts are kept separate."
+  },
+  "completeEquipmentLifecycle": {
+    "passed": 1,
+    "runner": "node scripts/run-db-integration.mjs --phase9-lifecycle-only",
+    "files": 1,
+    "skipped": 0,
+    "failed": 0,
+    "note": "Overlaps fullSuite; count is kept separate."
+  },
+  "importRetryPolicy": "Transient import failures remain queued for the existing five-second worker poll. No per-job attempt counter or cap exists. Define and approve a retry limit before hosted worker deployment; no limit was invented for this acceptance.",
+  "historicalResults": {
+    "supersededBy": {
+      "skipped": 0,
+      "passed": 531,
+      "acceptance": "PASS_WITH_DOCUMENTED_OPERATIONAL_LIMITS",
+      "failed": 0,
+      "files": 53
+    },
+    "fullSuite": {
+      "skipped": 0,
+      "passed": 525,
+      "failed": 0,
+      "files": 52
+    },
+    "acceptance": "OPEN at that checkpoint",
+    "newMigrationsThisContinuation": 1
+  }
+}

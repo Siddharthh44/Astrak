@@ -1,36 +1,14 @@
-import React from 'react';
-import { AlertTriangle, Plus } from 'lucide-react';
-import { useAuth } from '../../auth/useAuth';
-import { PERMISSIONS } from '../../auth/permissions';
-
-export function RepairListPage() {
-  const { hasPermission } = useAuth();
-
-  return (
-    <div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem', flexWrap: 'wrap', gap: '1rem' }}>
-        <div>
-          <h1 style={{ fontSize: '1.5rem', fontWeight: 700 }}>Breakdowns & Corrective Repairs</h1>
-          <p style={{ color: 'var(--color-text-secondary)', fontSize: '0.875rem' }}>
-            Site defect reports, safety holds, repair lifecycle, and return-to-service verifications
-          </p>
-        </div>
-        {hasPermission(PERMISSIONS.REPAIRS_REPORT) && (
-          <button className="btn btn-primary">
-            <Plus size={16} />
-            <span>Report Breakdown</span>
-          </button>
-        )}
-      </div>
-
-      <div className="card" style={{ padding: '2rem', textAlign: 'center' }}>
-        <AlertTriangle size={36} style={{ color: 'var(--color-priority-high)', margin: '0 auto 1rem' }} />
-        <h3 style={{ fontSize: '1.125rem', fontWeight: 600 }}>Breakdown & Repair Workflow</h3>
-        <p style={{ color: 'var(--color-text-secondary)', maxWidth: '500px', margin: '0.5rem auto 1.5rem' }}>
-          Equipment under repair or safety hold cannot be allocated or returned to service until safety clearance is verified.
-        </p>
-        <span className="status-badge UNDER_REPAIR">Phase F1 Foundation Ready</span>
-      </div>
-    </div>
-  );
+import React,{useState} from 'react';
+import {useQuery,useMutation,useQueryClient} from '@tanstack/react-query';
+import {apiClient} from '../../api/client';
+import {useAuth} from '../../auth/useAuth';
+const transitions={REPORTED:['AWAITING_INSPECTION','DIAGNOSIS_IN_PROGRESS','AWAITING_PARTS','UNDER_REPAIR','CANCELLED'],AWAITING_INSPECTION:['DIAGNOSIS_IN_PROGRESS','AWAITING_PARTS','UNDER_REPAIR','CANCELLED'],DIAGNOSIS_IN_PROGRESS:['AWAITING_PARTS','UNDER_REPAIR','AWAITING_VERIFICATION','CANCELLED'],AWAITING_PARTS:['UNDER_REPAIR','AWAITING_VERIFICATION','CANCELLED'],UNDER_REPAIR:['AWAITING_PARTS','AWAITING_VERIFICATION','COMPLETED','CANCELLED'],AWAITING_VERIFICATION:['COMPLETED','UNDER_REPAIR']};
+export function RepairListPage(){
+ const {hasPermission}=useAuth(),qc=useQueryClient();const [page,setPage]=useState(1),[equipmentId,setEquipment]=useState(''),[description,setDescription]=useState(''),[severity,setSeverity]=useState('MEDIUM'),[safety,setSafety]=useState(''),[immediate,setImmediate]=useState(''),[reasons,setReasons]=useState({}),[targets,setTargets]=useState({}),[conditions,setConditions]=useState({}),[message,setMessage]=useState('');
+ const rows=useQuery({queryKey:['breakdowns',page],queryFn:()=>apiClient.get('/breakdowns',{params:{page,pageSize:25}})});const equipment=useQuery({queryKey:['repair-equipment'],queryFn:()=>apiClient.get('/equipment',{params:{pageSize:100}}),enabled:hasPermission('repairs.report')&&hasPermission('equipment.read')});
+ const refresh=()=>{qc.invalidateQueries({queryKey:['breakdowns']});qc.invalidateQueries({queryKey:['equipment']});qc.invalidateQueries({queryKey:['maintenance-orders']})};
+ const save=useMutation({mutationFn:({url,body})=>apiClient.post(url,body),onSuccess:()=>{setMessage('Saved.');refresh()},onError:e=>{setMessage(e.response?.status===409?'This repair changed or the transition is no longer valid. Refresh and review.':e.response?.data?.error?.message||e.message);refresh()}});
+ const list=rows.data?.data?.data||[];
+ return <div><h1>Breakdowns & Corrective Repairs</h1><p>Reported breakdowns create a repair work order. Safety holds must be cleared through verified work before return to service.</p>{hasPermission('repairs.report')&&<form className="card" onSubmit={e=>{e.preventDefault();save.mutate({url:'/breakdowns',body:{equipmentId,description,severity,safetyImplications:safety||null,immediateAction:immediate||null}})}}><h2>Report breakdown</h2><label>Equipment <select required value={equipmentId} onChange={e=>setEquipment(e.target.value)}><option value="">Select equipment</option>{(equipment.data?.data?.data||[]).map(e=><option key={e.id} value={e.id}>{e.equipmentCode} — {e.name}</option>)}</select></label><label>Description <textarea required value={description} onChange={e=>setDescription(e.target.value)}/></label><label>Severity <select value={severity} onChange={e=>setSeverity(e.target.value)}>{['LOW','MEDIUM','HIGH','CRITICAL'].map(s=><option key={s}>{s}</option>)}</select></label><label>Safety implications <textarea value={safety} onChange={e=>setSafety(e.target.value)}/></label><label>Immediate action <input value={immediate} onChange={e=>setImmediate(e.target.value)}/></label><button disabled={save.isPending}>Report</button>{equipment.error&&<p role="alert">Equipment options unavailable.</p>}</form>}{message&&<p role="status">{message}</p>}
+ {rows.isLoading?<p>Loading breakdowns…</p>:rows.error?<p role="alert">Breakdowns unavailable.</p>:!list.length?<p>No breakdowns found.</p>:list.map(row=><section key={row.id} className="card"><h2>{row.description}</h2><p>Equipment: {row.equipmentId} · {row.severity} · {row.status} · Version {row.version}</p><p>Safety implications: {row.safetyImplications||'None recorded'} · Work order: {row.workOrderId||'Unavailable'}</p>{hasPermission('repairs.update')&&transitions[row.status]?.length>0&&<form onSubmit={e=>{e.preventDefault();save.mutate({url:`/breakdowns/${row.id}/status`,body:{status:targets[row.id],reason:reasons[row.id],expectedVersion:row.version}})}}><label>Next status <select required value={targets[row.id]||''} onChange={e=>setTargets({...targets,[row.id]:e.target.value})}><option value="">Select status</option>{transitions[row.status].map(s=><option key={s}>{s}</option>)}</select></label><label>Reason <input required value={reasons[row.id]||''} onChange={e=>setReasons({...reasons,[row.id]:e.target.value})}/></label><button disabled={save.isPending}>Update status</button></form>}{hasPermission('repairs.return_to_service')&&!['RETURNED_TO_SERVICE','CANCELLED'].includes(row.status)&&<form onSubmit={e=>{e.preventDefault();save.mutate({url:`/breakdowns/${row.id}/return-to-service`,body:{returnedAt:new Date().toISOString(),condition:conditions[row.id],reason:reasons[row.id]}})}}><label>Return condition <input required value={conditions[row.id]||''} onChange={e=>setConditions({...conditions,[row.id]:e.target.value})}/></label><label>Return reason <input required value={reasons[row.id]||''} onChange={e=>setReasons({...reasons,[row.id]:e.target.value})}/></label><button disabled={save.isPending}>Verify return to service</button><p>The backend checks the linked work order and safety hold.</p></form>}</section>)}<button disabled={page<=1} onClick={()=>setPage(page-1)}>Previous</button> Page {page} <button disabled={page>=(rows.data?.data?.meta?.totalPages||1)} onClick={()=>setPage(page+1)}>Next</button></div>;
 }

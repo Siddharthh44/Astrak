@@ -1,0 +1,26 @@
+{
+  "target": "127.0.0.1:5433/astrak_phase7_rehearsal_test",
+  "syntheticOnly": true,
+  "firstSixMs": 4421,
+  "pendingMs": 4119,
+  "originalFingerprintsPreserved": true,
+  "passwordHashUnchanged": true,
+  "authMode": "LOCAL",
+  "constraints": [
+    { "unvalidated": 0 }
+  ],
+  "history": [
+    { "migration_name": "20261011000000_init", "checksum": "c6be7d1894988b812b52aef25ea4017f7d8d31877afcfe90b7f19558bbc2da01" },
+    { "migration_name": "20261012000000_maintenance_work_orders", "checksum": "154eea11c1a2c74b0a4bed17594ac3be0b367ca0634ded7888d59a56974d0d13" },
+    { "migration_name": "20261121000000_allocations", "checksum": "655fba9c6396926c7871b5ca2721cb6a673a463e4bb38dd32c20decd416151d6" },
+    { "migration_name": "20261121010000_notifications_outbox", "checksum": "dda744ff20a890fff149b4f088e92186a788d8a97a958df182dd6ad6293b1fda" },
+    { "migration_name": "20261121020000_requirements", "checksum": "0ef58ddbb796b8592fa2a26f1d047be268973938f7861931c014268eabc88649" },
+    { "migration_name": "20261206000000_equipment_extended_fields", "checksum": "7e40cf2e8306a677559b49c943d992423ddc7e0b67b8febf563ade23e83705a5" },
+    { "migration_name": "20261207000000_phase4_operating_hours_breakdowns", "checksum": "e1587faae24c3252ce7e75923bc081822c45fb5677528bea952cea02feb7458f" },
+    { "migration_name": "20261207010000_phase5_invitations", "checksum": "c39b7ce9b9b47f1ac68c14b6959992f9a9d1d99648ba300b16f041e29d0e0bfe" },
+    { "migration_name": "20261207020000_corporate_identity", "checksum": "5f9a6b69dc1237238bd2140c2cbccc1e05802d3f7b4ac7d4a7d5b624be77a0d6" }
+  ],
+  "smoke": { "login": 200, "equipment": 200 },
+  "lockObservation": "Uncontended timing only; no blocking-load measurement performed.",
+  "preservationCoverage": ["users", "projects", "sites", "equipment"]
+}

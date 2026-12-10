@@ -1,0 +1,15 @@
+# Corporate authentication
+
+Astrak currently authenticates LOCAL accounts with email/password, Argon2id, database-backed sessions, CSRF, and existing rate limits. Each account has an authentication mode. CORPORATE_SSO accounts cannot use local password login or password change. A corporate email match establishes neither identity nor application access.
+
+Corporate SSO integration is pending. Startup rejects AUTH_MODE=CORPORATE_SSO or CORPORATE_AUTH_ENABLED=true until an approved provider adapter is implemented. The OIDC settings in backend/.env.example are placeholders only; no provider, domain or tenant has been assumed.
+
+Administrators can provision pending corporate accounts by sending authMode=CORPORATE_SSO to the existing account provisioning endpoint. CORPORATE_EMAIL_DOMAINS must contain an explicit comma-separated list of exact DNS domains. Case is normalized; subdomains, suffix lookalikes and unconfigured domains are rejected. Pending corporate accounts have no password and receive no local password invitation token. Corporate activation and linking must be completed through the future approved integration. Local invitations retain the approved one-time manual delivery mechanism.
+
+The additive external_identities model stores issuer, subject and verified email with a unique issuer/subject constraint and a restrictive user reference. No external tokens or corporate passwords are stored. There is no public identity-link endpoint, email-only matching or automatic registration. The schema alone does not verify identity. Linking must require a trusted verified assertion and explicit account authorization; collisions must be rejected and audited. Existing users default to LOCAL.
+
+Cemindia IT must supply the provider, trusted issuer and discovery metadata, client registration and credentials through secret management, approved HTTPS redirect URI, approved domains, tenant restrictions, email verification/claim semantics, and its recovery/support process. The adapter must validate signature, issuer, audience, expiry, state and nonce, enforce PKCE and exact redirects, and resolve the stable issuer/subject to a provisioned eligible active user before creating an existing Astrak server session. Do not expose a generic callback that trusts caller-supplied claims. Implement these checks and controlled provider tests before permitting corporate enablement.
+
+Astrak remains authoritative for its six roles, 48 permissions, overrides and project/site assignments. Provider groups and identity administrators receive no automatic application privileges. Corporate password recovery belongs to the approved provider or IT process. Local production recovery remains an open delivery/security decision; administrators are not authorized to receive password reset tokens.
+
+Configuration placeholders: AUTH_MODE, CORPORATE_AUTH_ENABLED, CORPORATE_EMAIL_DOMAINS, OIDC_ISSUER, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET, OIDC_REDIRECT_URI, OIDC_ALLOWED_TENANT_IDS. Keep secrets outside source control. Deployment must use HTTPS and secure session cookies. No live corporate sign-in has been implemented or verified.

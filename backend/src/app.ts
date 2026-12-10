@@ -10,17 +10,35 @@ import { env } from './config/env.js';
 import type { AstrakRepository } from './auth/repository.js';
 import { createAuthRouter } from './auth/routes.js';
 import { createProjectRouter } from './projects/routes.js';
+import { createEquipmentRouter } from './equipment/routes.js';
 import { createReadingsRouter } from './readings/routes.js';
 import { createWorkOrderRouter } from './maintenance/routes.js';
+import { createScheduleRouter } from './maintenance/schedule-routes.js';
+import { createDashboardRouter } from './dashboard/routes.js';
+import { createAllocationRouter } from './allocations/routes.js';
+import { createMovementRouter } from './movements/routes.js';
+import { createCategoryRouter } from './equipment/category-routes.js';
+import { createAttachmentRouter } from './attachments/routes.js';
+import { createImportRouter } from './imports/routes.js';
+import { createAnalyticsRouter } from './analytics/routes.js';
+import { createNotificationRouter } from './notifications/routes.js';
+import { createAdminReadRouter } from './admin/read-routes.js';
+import { createInvitationRouter } from './admin/invitation-routes.js';
+import { createReportRouter } from './reports/routes.js';
+import { createRequirementRouter } from './requirements/routes.js';
+import { createAIRouter } from './ai/routes.js';
+import type { AIProvider } from './ai/contracts.js';
+import type { PrismaClient } from '@prisma/client';
 import type { WorkOrderRepository } from './maintenance/repository.js';
 import { ApiError } from './http/errors.js';
+import { createSchedulerRouter } from './notifications/scheduler-router.js';
 import './http/types.js';
 
 const pinoHttp = pinoHttpModule as unknown as (options: Record<string, unknown>) => express.RequestHandler;
 
-export type AppDependencies = { repository: AstrakRepository; workOrders?: WorkOrderRepository; databaseReady: () => Promise<void>; logger?: pino.Logger };
+export type AppDependencies = { repository: AstrakRepository; workOrders?: WorkOrderRepository; db?: PrismaClient; databaseReady: () => Promise<void>; logger?: pino.Logger; aiProviders?: readonly AIProvider[] };
 
-export function createApp({ repository, workOrders, databaseReady, logger = pino({ level: env.LOG_LEVEL, redact: ['req.headers.cookie', 'req.headers.authorization', 'res.headers.set-cookie'] }) }: AppDependencies) {
+export function createApp({ repository, workOrders, db, databaseReady, logger = pino({ level: env.LOG_LEVEL, redact: ['req.headers.cookie', 'req.headers.authorization', 'res.headers.set-cookie'] }), aiProviders = [] }: AppDependencies) {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', env.TRUST_PROXY);
@@ -29,7 +47,9 @@ export function createApp({ repository, workOrders, databaseReady, logger = pino
     res.setHeader('X-Request-Id', req.requestId);
     next();
   });
-  app.use(pinoHttp({ logger, genReqId: (req: any) => (req as express.Request).requestId, customProps: (req: any) => ({ requestId: (req as express.Request).requestId }) }));
+  app.use(pinoHttp({ logger, genReqId: (req: any) => (req as express.Request).requestId, customProps: (req: any) => ({ requestId: (req as express.Request).requestId }),
+    serializers: { req: (req: any) => ({ id: req.id, method: req.method, url: String(req.url ?? '').split('?')[0] }), res: (res: any) => ({ statusCode: res.statusCode }) },
+  }));
   app.use(helmet({ crossOriginResourcePolicy: { policy: 'same-site' } }));
   app.use(cors({
     origin(origin, callback) {
@@ -37,11 +57,15 @@ export function createApp({ repository, workOrders, databaseReady, logger = pino
       return callback(new ApiError(403, 'FORBIDDEN', 'Origin is not permitted by CORS policy.'));
     },
     credentials: true,
-    methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'X-CSRF-Token', 'Idempotency-Key'],
   }));
   app.use(express.json({ limit: '1mb', strict: true }));
   app.use(cookieParser());
+  app.use('/api/v1', (_req, res, next) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    next();
+  });
 
   const generalLimiter = rateLimit({
     windowMs: env.RATE_LIMIT_WINDOW_MS,
@@ -55,11 +79,13 @@ export function createApp({ repository, workOrders, databaseReady, logger = pino
     limit: env.AUTH_RATE_LIMIT_MAX,
     standardHeaders: 'draft-8',
     legacyHeaders: false,
-    keyGenerator: (req) => `${ipKeyGenerator(req.ip ?? 'unknown')}:${String((req.body as any)?.email ?? '').trim().toLowerCase()}`,
+    keyGenerator: (req) => `${ipKeyGenerator(req.ip || '127.0.0.1')}:${String((req.body as any)?.email ?? '').trim().toLowerCase()}`,
     handler: (req, res) => res.status(429).json({ error: { code: 'RATE_LIMITED', message: 'Too many authentication attempts.', requestId: req.requestId } }),
   });
   app.use('/api/v1', generalLimiter);
   app.use('/api/v1/auth/login', authLimiter);
+  app.use('/api/v1/auth/invitations/accept', authLimiter);
+  app.use('/api/v1/auth/password/change', authLimiter);
 
   const api = express.Router();
   api.get('/health/live', (_req, res) => res.json({ status: 'ok' }));
@@ -72,8 +98,24 @@ export function createApp({ repository, workOrders, databaseReady, logger = pino
     }
   });
   api.use('/auth', createAuthRouter(repository));
+  if (db) api.use(createInvitationRouter(repository, db));
+  if (db && env.OUTBOX_SCHEDULER_ENABLED === 'true') api.use(createSchedulerRouter(db, { token: env.OUTBOX_SCHEDULER_TOKEN, maxEvents: env.OUTBOX_SCHEDULER_MAX_EVENTS, maxDurationMs: env.OUTBOX_SCHEDULER_MAX_DURATION_MS }));
+  if (db) api.use(createAIRouter(repository, db, workOrders, aiProviders));
   api.use(createProjectRouter(repository));
+  api.use(createEquipmentRouter(repository));
   api.use(createReadingsRouter(repository));
+  api.use(createDashboardRouter(repository));
+  if (db) api.use(createAllocationRouter(repository, db));
+  if (db) api.use(createMovementRouter(repository, db));
+  if (db) api.use(createCategoryRouter(repository, db));
+  if (db) api.use(createAttachmentRouter(repository, db, workOrders));
+  if (db) api.use(createImportRouter(repository, db));
+  if (db) api.use(createAnalyticsRouter(repository, db));
+  if (db) api.use(createScheduleRouter(repository, db));
+  if (db) api.use(createRequirementRouter(repository, db));
+  if (db) api.use(createNotificationRouter(repository, db));
+  if (db) api.use(createAdminReadRouter(repository, db));
+  if (db) api.use(createReportRouter(repository, db));
   if (workOrders) api.use(createWorkOrderRouter(repository, workOrders));
   app.use('/api/v1', api);
 
@@ -87,7 +129,8 @@ export function createApp({ repository, workOrders, databaseReady, logger = pino
       res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'The request body is invalid JSON.', requestId: req.requestId } });
       return;
     }
-    req.log?.error({ err: error }, 'Unhandled API error');
+    // Database errors can embed query arguments or credentials in their message.
+    req.log?.error({ errorType: error instanceof Error ? error.constructor.name : 'UnknownError' }, 'Unhandled API error');
     res.status(500).json({ error: { code: 'INTERNAL_ERROR', message: 'An unexpected error occurred.', requestId: req.requestId } });
   };
   app.use(errors);
