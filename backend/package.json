@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "build": "prisma generate && tsc -p tsconfig.build.json",
+    "build:vercel": "prisma generate && tsc --noEmit -p tsconfig.build.json",
     "start": "node dist/src/server.js",
     "start:worker": "node dist/src/worker.js",
     "test": "vitest run",
@@ -14,9 +15,15 @@
     "test:watch": "vitest",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate deploy",
-    "db:migrate:hosted": "node scripts/check-hosted-migration.mjs && prisma migrate deploy",
+    "db:verify-target": "tsx scripts/verify-review-target.ts",
+    "db:migrate:hosted": "node scripts/check-hosted-migration.mjs && tsx scripts/verify-review-target.ts --migration && prisma migrate deploy && tsx scripts/verify-review-target.ts",
     "db:migrate:dev": "prisma migrate dev",
-    "db:seed": "tsx prisma/seed.ts"
+    "db:seed": "tsx prisma/seed.ts",
+    "db:seed:full": "tsx scripts/seed-review.ts",
+    "db:reconcile:review": "tsx scripts/reconcile-review-notifications.ts",
+    "db:verify:integrity": "tsx scripts/review-integrity.ts --strict",
+    "db:report": "tsx scripts/review-integrity.ts",
+    "test:hosted": "tsx scripts/test-hosted-review.ts"
   },
   "keywords": [],
   "author": "",
@@ -24,6 +31,7 @@
   "type": "module",
   "dependencies": {
     "@prisma/client": "6.12.0",
+    "@vercel/blob": "^2.9.0",
     "argon2": "^0.44.0",
     "busboy": "^1.6.0",
     "cookie-parser": "^1.4.7",

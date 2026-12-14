@@ -1,6 +1,6 @@
 import { timingSafeEqual } from 'node:crypto';
 import type { PrismaClient } from '@prisma/client';
-import { processOneOutbox } from './outbox.js';
+import { processOneOutbox, reconcileNotificationAlerts } from './outbox.js';
 
 export type SchedulerBatchResult = { processed: number; durationMs: number; durationLimitReached: boolean };
 
@@ -30,5 +30,8 @@ export async function runScheduledOutboxBatch(
 }
 
 export function createSchedulerInvocation(db: PrismaClient, options: { maxEvents: number; maxDurationMs: number }) {
-  return () => runScheduledOutboxBatch((remainingMs) => processOneOutbox(db, Math.max(100, remainingMs)), options);
+  return async () => {
+    await reconcileNotificationAlerts(db);
+    return runScheduledOutboxBatch((remainingMs) => processOneOutbox(db, Math.max(100, remainingMs)), options);
+  };
 }

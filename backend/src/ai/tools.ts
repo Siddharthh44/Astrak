@@ -6,6 +6,7 @@ import type { Actor } from '../http/types.js';
 import { forbidden, notFound } from '../http/errors.js';
 import type { WorkOrderRepository } from '../maintenance/repository.js';
 import { calculateMaintenanceSummary } from '../readings/maintenance.js';
+import { resolveMaintenanceSchedules } from '../maintenance/schedule.js';
 import { whereScope } from '../requirements/routes.js';
 import type { AITask, AITool, ScopedRecord } from './contracts.js';
 
@@ -17,6 +18,7 @@ const equipmentIdInput = z.object({ equipmentId: uuid }).strict();
 const availabilityInput = z.object({ equipmentId: uuid, from: day, through: day }).strict().refine((input) => input.from <= input.through);
 const requirementCandidatesInput = z.object({ requirementId: uuid, candidateLimit: z.number().int().min(1).max(20).default(10) }).strict();
 const workOrderInput = z.object({ workOrderId: uuid }).strict();
+const maintenanceSearchInput = z.object({ status: z.enum(['UPCOMING','DUE','OVERDUE']).optional(), projectId: uuid.optional(), siteId: uuid.optional(), limit: z.number().int().min(1).max(25).default(20) }).strict();
 const record = (type: string, id: string | null, facts: ScopedRecord['facts']): ScopedRecord => ({ type, id, facts });
 const stopIfAborted = (signal: AbortSignal) => { if (signal.aborted) throw signal.reason ?? new Error('AI tool request cancelled.'); };
 
@@ -62,14 +64,65 @@ export function createAITools({ repository, db, workOrders }: AIToolDependencies
     if (projectId && !await repository.findProjectInScope(projectId, actor)) throw notFound();
     if (siteId && !await repository.findSiteInScope(siteId, actor)) throw notFound();
   };
-  const base = (tool: Omit<AITool, 'readOnly' | 'maxResultBytes' | 'timeoutMs'>): AITool => ({ ...tool, readOnly: true, maxResultBytes: 24_000, timeoutMs: 3_000 });
+  const base = (tool: Omit<AITool, 'readOnly' | 'maxResultBytes' | 'timeoutMs'>): AITool => ({ ...tool, readOnly: true, maxResultBytes: 24_000, timeoutMs: 10_000 });
   const tools: AITool[] = [
+    base({
+      name: 'maintenance.search', description: 'Find equipment in the authenticated user’s authorized scope by its deterministic preventive maintenance state, calculated from verified operating hours and the active schedule.',
+      inputSchema: maintenanceSearchInput, providerSchema: providerSchema([], { status: { type: 'string', enum: ['UPCOMING','DUE','OVERDUE'] }, projectId: idProperty, siteId: idProperty, limit: { type: 'integer', minimum: 1, maximum: 25 } }),
+      requiredPermissions: ['equipment.read', 'maintenance.read'], allowedTasks: ['operations-assistant', 'management-summary'],
+      async execute(input, actorId, signal, context) {
+        const args = maintenanceSearchInput.parse(input); const actor = await currentActor(actorId, ['ai.use','equipment.read','maintenance.read']);
+        if (args.projectId && typeof context.projectId === 'string' && context.projectId !== args.projectId) throw notFound();
+        if (args.siteId && typeof context.siteId === 'string' && context.siteId !== args.siteId) throw notFound();
+        const projectId = typeof context.projectId === 'string' ? context.projectId : args.projectId;
+        const siteId = typeof context.siteId === 'string' ? context.siteId : args.siteId;
+        await assertFiltersInScope(actor, projectId, siteId); stopIfAborted(signal);
+        const global = actor.role === 'ADMINISTRATOR' || actor.role === 'PROJECT_DIRECTOR';
+        const restricted = actor.role === 'SITE_SUPERVISOR' || actor.siteIds.length > 0;
+        const requestedProjects = Array.isArray(context.projectIds) ? context.projectIds.filter((id): id is string => typeof id === 'string') : [];
+        const requestedSites = Array.isArray(context.siteIds) ? context.siteIds.filter((id): id is string => typeof id === 'string') : [];
+        const allowedProjects = requestedProjects.length ? requestedProjects : actor.projectIds;
+        const allowedSites = requestedSites.length ? requestedSites : actor.siteIds;
+        if (requestedProjects.some((id) => !global && !actor.projectIds.includes(id))) throw notFound();
+        for (const id of requestedSites) if (!await repository.findSiteInScope(id, actor)) throw notFound();
+        const where = {
+          ...(!global ? { currentProjectId: { in: allowedProjects } } : {}),
+          ...(requestedProjects.length ? { currentProjectId: { in: allowedProjects } } : {}),
+          ...(restricted ? { currentSiteId: { in: allowedSites } } : {}),
+          ...(requestedSites.length ? { currentSiteId: { in: allowedSites } } : {}),
+          ...(projectId ? { currentProjectId: projectId } : {}),
+          ...(siteId ? { currentSiteId: siteId } : {}),
+          latestVerifiedHours: { not: null }, lastMaintenanceHours: { not: null },
+        };
+        const equipment = await db.equipment.findMany({ where, select: { id: true, equipmentCode: true, name: true, currentProjectId: true, currentSiteId: true, currentStatus: true, latestVerifiedHours: true, lastMaintenanceHours: true, maintenanceIntervalHours: true }, orderBy: { equipmentCode: 'asc' }, take: 250 });
+        const schedules = await resolveMaintenanceSchedules(db, equipment);
+        const results: ScopedRecord[] = [];
+        for (const item of equipment) {
+          stopIfAborted(signal);
+          const schedule = schedules.get(item.id)!;
+          const summary = calculateMaintenanceSummary({ id: item.id, currentProjectId: item.currentProjectId, currentSiteId: item.currentSiteId, latestVerifiedHours: Number(item.latestVerifiedHours), lastMaintenanceHours: Number(item.lastMaintenanceHours), maintenanceIntervalHours: schedule.intervalHours, upcomingAtOrBelowHours: schedule.upcomingAtOrBelowHours });
+          if (!['UPCOMING','DUE','OVERDUE'].includes(summary.alertLevel ?? '') || (args.status && summary.alertLevel !== args.status)) continue;
+          matchesContext({ currentProjectId: item.currentProjectId, currentSiteId: item.currentSiteId }, context);
+          results.push(record('EQUIPMENT', item.id, { equipmentCode: item.equipmentCode, name: item.name, projectId: item.currentProjectId, siteId: item.currentSiteId, equipmentStatus: item.currentStatus, maintenanceStatus: summary.alertLevel, currentVerifiedHours: summary.currentVerifiedHours, nextServiceThreshold: summary.nextThreshold, hoursUntilNextService: summary.hoursUntilNextMaintenance, hoursOverdue: summary.alertLevel === 'OVERDUE' ? Math.abs(summary.hoursUntilNextMaintenance ?? 0) : 0 }));
+          if (results.length >= args.limit) break;
+        }
+        return results;
+      },
+    }),
     base({
       name: 'equipment.search', description: 'Find equipment within the authenticated user’s current project and site scope. Returns only basic inventory fields.',
       inputSchema: equipmentSearchInput, providerSchema: providerSchema([], { q: { type: 'string', maxLength: 100 }, status: { type: 'string', enum: ['AVAILABLE','ALLOCATED','IN_USE','IDLE','UNDER_INSPECTION','UNDER_REPAIR','UNDER_PREVENTIVE_MAINTENANCE','AWAITING_DEPLOYMENT','DECOMMISSIONED','IN_TRANSPORT'] }, equipmentId: idProperty, projectId: idProperty, siteId: idProperty, projectIds: { type: 'array', items: idProperty, maxItems: 20 }, siteIds: { type: 'array', items: idProperty, maxItems: 20 }, limit: { type: 'integer', minimum: 1, maximum: 25 } }),
       requiredPermissions: ['equipment.read'], allowedTasks: ['operations-assistant', 'management-summary', 'idle-redeployment', 'data-quality'],
       async execute(input, actorId, signal, context) {
         const args = equipmentSearchInput.parse(input); const actor = await currentActor(actorId, ['ai.use', 'equipment.read']);
+        if (typeof context.projectId === 'string') {
+          if (args.projectId && args.projectId !== context.projectId) throw notFound();
+          args.projectId = context.projectId;
+        }
+        if (typeof context.siteId === 'string') {
+          if (args.siteId && args.siteId !== context.siteId) throw notFound();
+          args.siteId = context.siteId;
+        }
         await assertFiltersInScope(actor, args.projectId, args.siteId);
         for (const id of args.projectIds ?? []) if (!await repository.findProjectInScope(id, actor)) throw notFound();
         for (const id of args.siteIds ?? []) if (!await repository.findSiteInScope(id, actor)) throw notFound();
@@ -251,8 +304,8 @@ export function createAITools({ repository, db, workOrders }: AIToolDependencies
 }
 
 export const allowedToolsByTask: Record<AITask, readonly string[]> = {
-  'operations-assistant': ['equipment.search', 'equipment.detail', 'equipment.availability', 'maintenance.status', 'readings.verified-history', 'maintenance.work-order-summary'],
-  'management-summary': ['equipment.search', 'maintenance.status', 'readings.verified-history'],
+  'operations-assistant': ['equipment.search', 'equipment.detail', 'equipment.availability', 'maintenance.search', 'maintenance.status', 'readings.verified-history', 'maintenance.work-order-summary'],
+  'management-summary': ['equipment.search', 'maintenance.search', 'maintenance.status', 'readings.verified-history'],
   'maintenance-risk': ['equipment.detail', 'maintenance.status', 'readings.verified-history', 'maintenance.work-order-summary'],
   'idle-redeployment': ['equipment.search', 'equipment.availability'],
   'data-quality': ['data-quality.equipment-gaps'],

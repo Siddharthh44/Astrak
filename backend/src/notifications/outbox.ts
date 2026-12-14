@@ -22,19 +22,34 @@ export async function enqueueNotifications(tx: Prisma.TransactionClient, event: 
   await tx.notificationOutbox.createMany({data:recipients.map(recipientId=>({idempotencyKey:`${event.key}:${recipientId}`,recipientId,kind:event.kind,severity:event.severity??'MEDIUM',title:event.title,message:event.message,resourceType:event.resourceType,resourceId:event.resourceId,relevantAt:event.relevantAt??null,suggestedAction:event.suggestedAction??null})),skipDuplicates:true});
 }
 
-export async function enqueueMaintenanceAlert(tx: Prisma.TransactionClient, equipment: {id:string;equipmentCode:string;currentProjectId:string|null;currentSiteId:string|null;latestVerifiedHours:Prisma.Decimal|null;lastMaintenanceHours:Prisma.Decimal|null;maintenanceIntervalHours:Prisma.Decimal}) {
+export async function enqueueMaintenanceAlert(tx: Prisma.TransactionClient, equipment: {id:string;equipmentCode:string;name:string;currentProjectId:string|null;currentSiteId:string|null;latestVerifiedHours:Prisma.Decimal|null;lastMaintenanceHours:Prisma.Decimal|null;maintenanceIntervalHours:Prisma.Decimal}) {
   const schedule=await resolveMaintenanceSchedule(tx,equipment.id,Number(equipment.maintenanceIntervalHours));
   const summary=calculateMaintenanceSummary({id:equipment.id,currentProjectId:equipment.currentProjectId,currentSiteId:equipment.currentSiteId,latestVerifiedHours:equipment.latestVerifiedHours===null?null:Number(equipment.latestVerifiedHours),lastMaintenanceHours:equipment.lastMaintenanceHours===null?null:Number(equipment.lastMaintenanceHours),maintenanceIntervalHours:schedule.intervalHours,upcomingAtOrBelowHours:schedule.upcomingAtOrBelowHours});
   if(!['UPCOMING','DUE','OVERDUE'].includes(summary.alertLevel??''))return;
   const recipients=await scopedRecipients(tx,equipment.currentProjectId,equipment.currentSiteId,{roles:['MAINTENANCE_ENGINEER','PROJECT_DIRECTOR'],permission:'maintenance.read'});
-  const message=summary.alertLevel==='OVERDUE'?`${equipment.equipmentCode} is overdue by ${Math.abs(summary.hoursUntilNextMaintenance!)} verified hours.`:summary.alertLevel==='DUE'?`${equipment.equipmentCode} has reached its maintenance threshold.`:`${equipment.equipmentCode} has ${summary.hoursUntilNextMaintenance} verified hours remaining until maintenance.`;
-  await enqueueNotifications(tx,{key:`maintenance:${equipment.id}:${summary.nextThreshold}:${summary.alertLevel}`,recipients,kind:`MAINTENANCE_${summary.alertLevel}`,severity:summary.alertLevel==='UPCOMING'?'MEDIUM':'HIGH',title:`Maintenance ${summary.alertLevel!.toLowerCase()}`,message,resourceType:'EQUIPMENT',resourceId:equipment.id,suggestedAction:'Review maintenance'});
+  const [project,site]=await Promise.all([
+    equipment.currentProjectId?tx.project.findUnique({where:{id:equipment.currentProjectId},select:{name:true}}):null,
+    equipment.currentSiteId?tx.site.findUnique({where:{id:equipment.currentSiteId},select:{name:true}}):null,
+  ]);
+  const state=summary.alertLevel;
+  const message=state==='OVERDUE'
+    ? `${equipment.name} (${equipment.equipmentCode}) is overdue for preventive maintenance by ${Math.abs(summary.hoursUntilNextMaintenance!)} verified operating hours. Current verified hours: ${summary.currentVerifiedHours}; service threshold: ${summary.nextThreshold}. Project: ${project?.name??'Unassigned'}; site: ${site?.name??'Unassigned'}.`
+    : state==='DUE'
+      ? `${equipment.name} (${equipment.equipmentCode}) has reached its preventive maintenance threshold at ${summary.nextThreshold} verified operating hours. Current verified hours: ${summary.currentVerifiedHours}. Project: ${project?.name??'Unassigned'}; site: ${site?.name??'Unassigned'}.`
+      : `${equipment.name} (${equipment.equipmentCode}) has ${summary.hoursUntilNextMaintenance} verified operating hours remaining until preventive maintenance at ${summary.nextThreshold}. Project: ${project?.name??'Unassigned'}; site: ${site?.name??'Unassigned'}.`;
+  await enqueueNotifications(tx,{key:`maintenance:${equipment.id}:${summary.nextThreshold}:${state}`,recipients,kind:`MAINTENANCE_${state}`,severity:state==='OVERDUE'?'CRITICAL':state==='DUE'?'HIGH':'MEDIUM',title:state==='OVERDUE'?'Preventive Maintenance Overdue':`Preventive Maintenance ${state!.toLowerCase()}`,message,resourceType:'EQUIPMENT',resourceId:equipment.id,suggestedAction:'Review maintenance'});
 }
 
 export async function reconcileMaintenanceAlerts(db:PrismaClient) {
   let cursor:string|undefined;
   while(true){const page=await db.equipment.findMany({where:{latestVerifiedHours:{not:null},lastMaintenanceHours:{not:null}},select:{id:true},orderBy:{id:'asc'},take:100,...(cursor?{cursor:{id:cursor},skip:1}:{})});if(!page.length)break;
-    for(const item of page)await db.$transaction(async tx=>{await tx.$queryRaw`SELECT id FROM equipment WHERE id=${item.id}::uuid FOR UPDATE`;const row=await tx.equipment.findUnique({where:{id:item.id}});if(row)await enqueueMaintenanceAlert(tx,row)});
+    for (let index = 0; index < page.length; index += 4) {
+      await Promise.all(page.slice(index, index + 4).map(item => db.$transaction(async tx => {
+        await tx.$queryRaw`SELECT id FROM equipment WHERE id=${item.id}::uuid FOR UPDATE`;
+        const row = await tx.equipment.findUnique({ where: { id: item.id } });
+        if (row) await enqueueMaintenanceAlert(tx, row);
+      })));
+    }
     cursor=page[page.length-1]!.id;
   }
 }

@@ -9,6 +9,7 @@ describe('Vercel service configuration', () => {
     expect(config.rewrites[0]).toEqual({source:'/api',destination:{service:'backend'}});
     expect(config.rewrites[1]).toEqual({source:'/api/(.*)',destination:{service:'backend'}});
     expect(config.rewrites[2]).toEqual({source:'/(.*)',destination:{service:'frontend'}});
+    expect(config.services.frontend.routes).toEqual([{handle:'filesystem'}, {src:'/.*',dest:'/index.html'}]);
   });
   it('provides a frontend SPA fallback and a Prisma-generating backend build', () => {
     expect(read('frontend/vercel.json').rewrites).toContainEqual({source:'/(.*)',destination:'/index.html'});

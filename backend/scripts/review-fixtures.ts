@@ -1,0 +1,131 @@
+import { createHash, randomBytes } from 'node:crypto';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import type { HumanRole, PrismaClient } from '@prisma/client';
+import argon2 from 'argon2';
+import { businessDate } from '../src/maintenance/schedule.js';
+
+export const namespace = 'Astrak infrastructure demonstration v1';
+const identifier = (key: string) => {
+  const hash = createHash('sha256').update(`${namespace}:${key}`).digest('hex');
+  return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
+};
+
+const cities = [
+  ['BLM', 'Bengaluru Metro Infrastructure Development', 'Bengaluru, Karnataka', 'Hebbal Viaduct', 'Yelahanka Station Box'],
+  ['MCI', 'Mumbai Coastal Infrastructure Package', 'Mumbai, Maharashtra', 'Worli Approach Ramp', 'Haji Ali Reclamation Yard'],
+  ['CCT', 'Chennai Commercial Tower Development', 'Chennai, Tamil Nadu', 'Guindy Tower A', 'Guindy Podium and Basement'],
+  ['HLP', 'Hyderabad Industrial Logistics Park', 'Hyderabad, Telangana', 'Shamshabad Warehouse Precinct', 'Airport Link Grade Separator'],
+  ['PHE', 'Pune Highway Expansion Project', 'Pune, Maharashtra', 'Khed Interchange', 'Chakan Pavement and Drainage'],
+  ['VPI', 'Visakhapatnam Port Infrastructure Development', 'Visakhapatnam, Andhra Pradesh', 'Outer Harbour Berth', 'Gajuwaka Stacking Yard'],
+] as const;
+
+const fleet = [
+  ['EXC', 'Tracked excavator', 'Caterpillar', '320', 'bucketM3', 1.2],
+  ['BHL', 'Backhoe loader', 'JCB', '3DX', 'loaderBucketM3', 1.0],
+  ['TCR', 'Tower crane', 'Liebherr', '125 EC-B 6', 'ratedTonnes', 6],
+  ['MCR', 'Mobile crane', 'SANY', 'STC500', 'ratedTonnes', 50],
+  ['WLD', 'Wheel loader', 'Volvo CE', 'L120H', 'bucketM3', 3.4],
+  ['BDZ', 'Crawler dozer', 'Komatsu', 'D65EX-18', 'powerKw', 162],
+  ['MGR', 'Motor grader', 'Caterpillar', '140 GC', 'bladeM', 3.7],
+  ['VCR', 'Vibratory compactor', 'JCB', 'VM115', 'operatingMassTonnes', 11],
+  ['CPM', 'Truck-mounted concrete pump', 'Putzmeister', 'BSF 36-4', 'boomReachM', 36],
+  ['FLT', 'Counterbalance forklift', 'Toyota', '8FG25', 'ratedTonnes', 2.5],
+] as const;
+
+export const projects = cities.map(([code, name, location, first, second]) => ({
+  project: { id: identifier(code), code: `PRJ-${code}-RV`, name, location, status: 'ACTIVE' as const, description: `${namespace}. Fictional project for review.` },
+  sites: [first, second].map((name, index) => ({ id: identifier(`${code}/site/${index}`), projectId: identifier(code), code: `SITE-${code}-${index + 1}R`, name, location, status: 'ACTIVE' as const })),
+}));
+
+export const categories = fleet.map(([code, name]) => ({ id: identifier(code), code: `FLEET-${code}`, name, description: namespace }));
+
+function account(key: string, fullName: string, role: HumanRole, projectIndexes: number[], siteScoped = false) {
+  return { key, id: identifier(key), fullName, role, email: `${key}@astrak.example.test`, projectIndexes, siteScoped };
+}
+export const admins = [account('review-admin', 'Ananya Kulkarni', 'ADMINISTRATOR', []), account('review-admin-2', 'Rohan Iyer', 'ADMINISTRATOR', [])];
+export const directors = [account('review-director', 'Vikram Rao', 'PROJECT_DIRECTOR', [0, 1, 2]), account('review-director-2', 'Meera Srinivasan', 'PROJECT_DIRECTOR', [3, 4, 5])];
+export const managers = ['Karan Menon', 'Neha Deshpande', 'Arjun Subramanian', 'Sana Reddy', 'Rahul Patil', 'Aditi Naidu'].map((name, index) => account(`review-manager${index ? `-${index + 1}` : ''}`, name, 'PROJECT_MANAGER', [index]));
+export const supervisors = ['Kavya Shetty', 'Sameer Joshi', 'Divya Krishnan', 'Irfan Khan', 'Pooja Bhosale', 'Naveen Varma'].map((name, index) => account(`review-supervisor${index ? `-${index + 1}` : ''}`, name, 'SITE_SUPERVISOR', [index], true));
+export const engineers = [account('review-engineer', 'Aditya Prasad', 'MAINTENANCE_ENGINEER', [0, 1, 2]), account('review-engineer-2', 'Priya Nair', 'MAINTENANCE_ENGINEER', [3, 4, 5]), account('review-engineer-3', 'Nikhil Dutta', 'MAINTENANCE_ENGINEER', [0, 1, 2, 3, 4, 5])];
+export const management = account('review-management', 'Ishita Sen', 'MANAGEMENT', [0, 1, 2, 3, 4, 5]);
+export const accounts = [...admins, ...directors, ...managers, ...supervisors, ...engineers, management];
+export type DemoAccount = typeof accounts[number];
+
+export function dateFrom(anchor: string, dayOffset: number, hour = 0) {
+  const date = new Date(`${anchor}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + dayOffset);
+  date.setUTCHours(hour);
+  return date;
+}
+
+export const equipment = projects.flatMap(({ project, sites }, projectIndex) => Array.from({ length: 10 }, (_, slot) => {
+  const index = projectIndex * 10 + slot;
+  const categoryIndex = (projectIndex * 3 + Math.floor(slot / 2)) % fleet.length;
+  const [code, type, manufacturer, model, unit, capacity] = fleet[categoryIndex];
+  const equipmentCode = `EQ-${code}-${index + 101}`;
+  const baseline = 900 + index * 67;
+  const workingHours = [217, 250, 291, 94, 222, 338, 151, 78, 235, 104][slot];
+  return { project, site: sites[Math.floor(slot / 2) % 2], projectIndex, index, slot, baseline, workingHours, data: {
+    id: identifier(equipmentCode), equipmentCode, name: `${manufacturer} ${model} ${type.toLowerCase()}`,
+    type, categoryId: categories[categoryIndex].id, manufacturer, make: manufacturer, model,
+    serialNumber: `ASRV-${code}-${9401 + index * 17}`, assetTag: `CIV-RV-${index + 2401}`,
+    ownershipType: index % 4 === 0 ? 'HIRED' : 'OWNED', capacity: { [unit]: capacity },
+    specifications: { [unit]: capacity }, currentProjectId: project.id, currentSiteId: null,
+    currentStatus: slot === 9 ? 'IDLE' : 'AVAILABLE', latestVerifiedHours: baseline + workingHours,
+    lastMaintenanceHours: baseline, maintenanceIntervalHours: 250, responsibleDepartment: 'Plant and Machinery', remarks: namespace,
+  } };
+}));
+
+export async function demoCredentials(create = false): Promise<{ anchor: string; passwords: Record<string, string> }> {
+  const directory = resolve('tmp');
+  const path = resolve(directory, 'astrak-review-credentials.local.json');
+  try { return JSON.parse(await readFile(path, 'utf8')); } catch (error) {
+    if (!create || (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+  const data = { anchor: businessDate(), passwords: Object.fromEntries(accounts.map(user => [user.email, randomBytes(30).toString('base64url')])) };
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  await writeFile(path, JSON.stringify(data, null, 2), { flag: 'wx', mode: 0o600 });
+  return data;
+}
+
+/** Import a coherent synthetic meter ledger. Historical rows carry generated dates, real scope, and no fabricated audit events. */
+export async function provisionFoundation(db: PrismaClient, anchor: string, passwords: Record<string, string>) {
+  const root = await db.project.findUnique({ where: { id: projects[0].project.id } });
+  if (root) {
+    const [users, assets] = await Promise.all([db.user.count({ where: { id: { in: accounts.map(row => row.id) } } }), db.equipment.count({ where: { id: { in: equipment.map(row => row.data.id) } } })]);
+    if (users !== accounts.length || assets !== equipment.length) throw new Error('Existing review foundation is incomplete. Restore or repair before reseeding.');
+    return;
+  }
+  const users = await Promise.all(accounts.map(async ({ id, email, fullName, role }) => ({
+    id, email, fullName, role, status: 'ACTIVE' as const, passwordHash: await argon2.hash(passwords[email], { type: argon2.argon2id }),
+  })));
+  await db.$transaction(async tx => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(1889074311, 15502)`;
+    if (await tx.project.findUnique({ where: { id: projects[0].project.id } })) return;
+    await tx.user.createMany({ data: users });
+    await tx.project.createMany({ data: projects.map(({ project }, index) => ({ ...project, startDate: dateFrom(anchor, -260 + index * 9), expectedEndDate: dateFrom(anchor, 420 + index * 35) })) });
+    await tx.site.createMany({ data: projects.flatMap(({ sites }) => sites) });
+    await tx.userProject.createMany({ data: accounts.flatMap(user => user.projectIndexes.map(index => ({ userId: user.id, projectId: projects[index].project.id }))) });
+    await tx.userSite.createMany({ data: accounts.filter(user => user.siteScoped).flatMap(user => user.projectIndexes.flatMap(index => projects[index].sites.map(site => ({ userId: user.id, siteId: site.id })))) });
+    await tx.equipmentCategory.createMany({ data: categories });
+    await tx.equipment.createMany({ data: equipment.map(({ data, index }) => ({ ...data, acquiredOn: dateFrom(anchor, -450 - index * 29) })) });
+    await tx.maintenanceSchedule.createMany({ data: equipment.map(({ data }) => ({ id: identifier(`schedule/${data.id}`), equipmentId: data.id, intervalHours: 250, upcomingHours: 50, effectiveFrom: dateFrom(anchor, -160), configuredById: admins[0].id })) });
+    await tx.hourReading.createMany({ data: equipment.flatMap(({ data, project, site, baseline, workingHours, index, projectIndex }) => {
+      let previous = baseline;
+      return Array.from({ length: 10 }, (_, reading) => {
+        const jitter = reading === 9 ? 0 : ((index * 13 + reading * 5) % 7) - 3;
+        const hours = baseline + Math.round(workingHours * ((reading + 1) / 10)) + jitter;
+        const recent = reading >= 7;
+        const readAt = dateFrom(anchor, recent ? -24 + (reading - 7) * 9 : -145 + reading * 17 + index % 3, 11);
+        const previousAcceptedHours = previous;
+        previous = hours;
+        return { id: identifier(`hour/${index}/${reading}`), equipmentId: data.id, readAt, previousAcceptedHours, submittedHours: hours,
+          deltaHours: hours - previousAcceptedHours, projectId: project.id, siteId: site.id,
+          submittedById: supervisors[projectIndex].id, verifiedById: engineers[projectIndex < 3 ? 0 : 1].id,
+          status: 'VERIFIED' as const, source: 'IMPORTED' as const, idempotencyKey: `review-v1-ledger-${index}-${reading}`,
+          remarks: `${namespace}. Historical shift-register meter sample.`, createdAt: new Date(readAt.getTime() + 3_600_000) };
+      });
+    }) });
+  }, { timeout: 60_000 });
+}

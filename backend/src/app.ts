@@ -34,12 +34,14 @@ import { ApiError } from './http/errors.js';
 import { createSchedulerRouter } from './notifications/scheduler-router.js';
 import './http/types.js';
 import { PostgresRateLimitStore } from './http/postgres-rate-limit-store.js';
+import type { QuarantineStorage } from './attachments/storage.js';
+import type { ReportExportStorage } from './reports/storage.js';
 
 const pinoHttp = pinoHttpModule as unknown as (options: Record<string, unknown>) => express.RequestHandler;
 
-export type AppDependencies = { repository: AstrakRepository; workOrders?: WorkOrderRepository; db?: PrismaClient; databaseReady: () => Promise<void>; logger?: pino.Logger; aiProviders?: readonly AIProvider[] };
+export type AppDependencies = { repository: AstrakRepository; workOrders?: WorkOrderRepository; db?: PrismaClient; databaseReady: () => Promise<void>; logger?: pino.Logger; aiProviders?: readonly AIProvider[]; attachmentStorage?: QuarantineStorage; reportStorage?: ReportExportStorage };
 
-export function createApp({ repository, workOrders, db, databaseReady, logger = pino({ level: env.LOG_LEVEL, redact: ['req.headers.cookie', 'req.headers.authorization', 'res.headers.set-cookie'] }), aiProviders = [] }: AppDependencies) {
+export function createApp({ repository, workOrders, db, databaseReady, logger = pino({ level: env.LOG_LEVEL, redact: ['req.headers.cookie', 'req.headers.authorization', 'res.headers.set-cookie'] }), aiProviders = [], attachmentStorage, reportStorage }: AppDependencies) {
   if (env.NODE_ENV === 'production' && !db) throw new Error('Production requires a shared database-backed rate limiter.');
   const app = express();
   app.disable('x-powered-by');
@@ -143,7 +145,7 @@ export function createApp({ repository, workOrders, db, databaseReady, logger = 
   });
   api.use('/auth', createAuthRouter(repository));
   if (db) api.use(createInvitationRouter(repository, db));
-  if (db && env.OUTBOX_SCHEDULER_ENABLED === 'true') api.use(createSchedulerRouter(db, { token: env.OUTBOX_SCHEDULER_TOKEN, maxEvents: env.OUTBOX_SCHEDULER_MAX_EVENTS, maxDurationMs: env.OUTBOX_SCHEDULER_MAX_DURATION_MS }));
+  if (db && env.OUTBOX_SCHEDULER_ENABLED === 'true') api.use(createSchedulerRouter(db, { token: env.OUTBOX_SCHEDULER_TOKEN, maxEvents: env.OUTBOX_SCHEDULER_MAX_EVENTS, maxDurationMs: env.OUTBOX_SCHEDULER_MAX_DURATION_MS, reportStorage }));
   if (db) api.use(createAIRouter(repository, db, workOrders, aiProviders));
   api.use(createProjectRouter(repository));
   api.use(createEquipmentRouter(repository));
@@ -152,14 +154,14 @@ export function createApp({ repository, workOrders, db, databaseReady, logger = 
   if (db) api.use(createAllocationRouter(repository, db));
   if (db) api.use(createMovementRouter(repository, db));
   if (db) api.use(createCategoryRouter(repository, db));
-  if (db) api.use(createAttachmentRouter(repository, db, workOrders));
-  if (db) api.use(createImportRouter(repository, db));
+  if (db) api.use(createAttachmentRouter(repository, db, workOrders, attachmentStorage));
+  if (db) api.use(createImportRouter(repository, db, env.OUTBOX_SCHEDULER_ENABLED === 'true'));
   if (db) api.use(createAnalyticsRouter(repository, db));
   if (db) api.use(createScheduleRouter(repository, db));
   if (db) api.use(createRequirementRouter(repository, db));
   if (db) api.use(createNotificationRouter(repository, db));
   if (db) api.use(createAdminReadRouter(repository, db));
-  if (db) api.use(createReportRouter(repository, db));
+  if (db) api.use(createReportRouter(repository, db, reportStorage));
   if (workOrders) api.use(createWorkOrderRouter(repository, workOrders));
   app.use('/api/v1', api);
 
@@ -174,7 +176,8 @@ export function createApp({ repository, workOrders, db, databaseReady, logger = 
       return;
     }
     // Database errors can embed query arguments or credentials in their message.
-    req.log?.error({ errorType: error instanceof Error ? error.constructor.name : 'UnknownError' }, 'Unhandled API error');
+    const databaseCode = error && typeof error === 'object' && 'code' in error && typeof error.code === 'string' && /^P\d{4}$/.test(error.code) ? error.code : undefined;
+    req.log?.error({ errorType: error instanceof Error ? error.constructor.name : 'UnknownError', databaseCode }, 'Unhandled API error');
     res.status(500).json({ error: { code: 'INTERNAL_ERROR', message: 'An unexpected error occurred.', requestId: req.requestId } });
   };
   app.use(errors);

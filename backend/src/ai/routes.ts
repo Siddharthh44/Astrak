@@ -113,7 +113,7 @@ export function createAIRouter(repository: AstrakRepository, db: PrismaClient, w
     const input = res.locals.validated.body as z.infer<typeof dataQualityRequest>;
     return executeAI(service, 'data-quality', 'Identify deterministic, reviewable equipment data gaps in the requested authorized scope. Report flags as review items, not confirmed errors.', { ...input }, allowedToolsByTask['data-quality'], req, res);
   });
-  router.get('/ai/provider-status', auth, requirePermission('ai.configure'), validate('query', z.object({}).strict()), async (_req, res) => {
+  router.get('/ai/provider-status', auth, requirePermission('ai.use'), validate('query', z.object({}).strict()), async (_req, res) => {
     const data = await service.providerHealth();
     res.json({ data, meta: { requestId: _req.requestId } });
   });

@@ -9,7 +9,7 @@ describe('private scheduler route', () => {
     const transaction = vi.fn();
     const router = express();
     router.use(createSchedulerRouter({ $transaction: transaction } as unknown as PrismaClient, { token: 'a'.repeat(32), maxEvents: 2, maxDurationMs: 500 }));
-    const response = await request(router).post('/internal/notifications/process').send({ event: 'must-not-be-logged' });
+    const response = await request(router).get('/internal/notifications/process');
     expect(response.status).toBe(401);
     expect(transaction).not.toHaveBeenCalled();
     expect(JSON.stringify(response.body)).not.toContain('must-not-be-logged');
@@ -18,8 +18,9 @@ describe('private scheduler route', () => {
   it('executes an authenticated bounded batch without returning event payloads', async () => {
     const transaction = vi.fn(async () => false);
     const router = express();
-    router.use(createSchedulerRouter({ $transaction: transaction } as unknown as PrismaClient, { token: 'b'.repeat(32), maxEvents: 2, maxDurationMs: 500 }));
-    const response = await request(router).post('/internal/notifications/process').set('Authorization', `Bearer ${'b'.repeat(32)}`).send({ payload: 'private' });
+    const db = { $transaction: transaction, equipment: { findMany: vi.fn(async () => []) }, allocation: { findMany: vi.fn(async () => []) } };
+    router.use(createSchedulerRouter(db as unknown as PrismaClient, { token: 'b'.repeat(32), maxEvents: 2, maxDurationMs: 500 }));
+    const response = await request(router).get('/internal/notifications/process').set('Authorization', `Bearer ${'b'.repeat(32)}`);
     expect(response.status).toBe(200);
     expect(response.body).toMatchObject({ status: 'complete', processed: 0 });
     expect(response.headers['cache-control']).toBe('private, no-store');

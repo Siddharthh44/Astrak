@@ -78,7 +78,8 @@ export class AIConcurrencyLimitError extends Error {
 
 export type AIProviderHealth = {
   alias: string;
-  status: 'HEALTHY' | 'DEGRADED' | 'CIRCUIT_OPEN' | 'DISABLED' | 'UNCONFIGURED' | 'UNKNOWN';
+  model: string | null;
+  status: 'OPERATIONAL' | 'HEALTHY' | 'AI_DISABLED' | 'API_KEY_MISSING' | 'PROVIDER_NOT_CONFIGURED' | 'INVALID_CREDENTIALS' | 'UNSUPPORTED_MODEL' | 'PROVIDER_UNAVAILABLE' | 'RATE_LIMITED' | 'QUOTA_EXHAUSTED' | 'DEGRADED' | 'CIRCUIT_OPEN' | 'DISABLED' | 'UNCONFIGURED' | 'UNKNOWN';
   isPrimary: boolean;
   fallbackOrder: number | null;
   latencyMs: number | null;
@@ -108,7 +109,7 @@ export type AIOrchestratorOptions = {
   verifyRecords(actorId: string, records: readonly ScopedRecord[]): Promise<void>;
 };
 
-type RunResult = { result: AIResult; providerAlias: string; fallbackUsed: boolean; toolNames: string[]; records: ScopedRecord[]; usage: { inputTokens?: number; outputTokens?: number } | null };
+type RunResult = { result: AIResult; providerAlias: string; model: string | null; fallbackUsed: boolean; toolNames: string[]; records: ScopedRecord[]; usage: { inputTokens?: number; outputTokens?: number } | null };
 type ProviderHealthState = { failures: number; openUntil: number; lastSuccessAt: string | null; lastErrorCode: string | null; latencyMs: number | null };
 
 function refKey(type: string, id: string) { return `${type.toUpperCase()}:${id.toLowerCase()}`; }
@@ -216,7 +217,7 @@ export class AIOrchestrator {
       if (configured && state?.openUntil && state.openUntil > nowMs) status = 'CIRCUIT_OPEN';
       else if (configured && state?.failures) status = 'DEGRADED';
       else if (configured && state?.lastSuccessAt) status = 'HEALTHY';
-      return { alias, status, isPrimary: index === 0, fallbackOrder: index === 0 ? null : index, latencyMs: state?.latencyMs ?? null, lastSuccessAt: state?.lastSuccessAt ?? null, lastErrorCode: state?.lastErrorCode ?? null };
+      return { alias, model: this.providerByAlias.get(alias)?.model ?? null, status, isPrimary: index === 0, fallbackOrder: index === 0 ? null : index, latencyMs: state?.latencyMs ?? null, lastSuccessAt: state?.lastSuccessAt ?? null, lastErrorCode: state?.lastErrorCode ?? null };
     });
   }
 
@@ -251,7 +252,7 @@ export class AIOrchestrator {
         try {
           const result = await this.runProvider(provider, request, requestSignal.controller.signal);
           state.failures = 0; state.openUntil = 0; state.lastSuccessAt = new Date().toISOString(); state.lastErrorCode = null; state.latencyMs = Date.now() - started;
-          return { ...result, providerAlias: alias, fallbackUsed: this.aliases[0] !== alias };
+          return { ...result, providerAlias: alias, model: provider.model ?? null, fallbackUsed: this.aliases[0] !== alias };
         } catch (error) {
           if (error instanceof ApiError || error instanceof AICancelledError || error instanceof AIOperationRejectedError) throw error;
           if (error instanceof AIProviderError && error.code === 'INVALID_RESPONSE') invalidProviderOutput = true;
@@ -267,7 +268,7 @@ export class AIOrchestrator {
               try {
                 const retried = await this.runProvider(provider, request, requestSignal.controller.signal);
                 state.failures = 0; state.openUntil = 0; state.lastSuccessAt = new Date().toISOString(); state.lastErrorCode = null; state.latencyMs = Date.now() - started;
-                return { ...retried, providerAlias: alias, fallbackUsed: this.aliases[0] !== alias };
+                return { ...retried, providerAlias: alias, model: provider.model ?? null, fallbackUsed: this.aliases[0] !== alias };
               } catch (retryError) {
                 if (retryError instanceof ApiError || retryError instanceof AICancelledError || retryError instanceof AIOperationRejectedError) throw retryError;
                 if (retryError instanceof AIProviderError && retryError.code === 'INVALID_RESPONSE') invalidProviderOutput = true;
@@ -290,7 +291,7 @@ export class AIOrchestrator {
     }
   }
 
-  private async runProvider(provider: AIProvider, request: AIRequest, signal: AbortSignal): Promise<Omit<RunResult, 'providerAlias' | 'fallbackUsed'>> {
+  private async runProvider(provider: AIProvider, request: AIRequest, signal: AbortSignal): Promise<Omit<RunResult, 'providerAlias' | 'model' | 'fallbackUsed'>> {
     const records = new Map<string, ScopedRecord>();
     const usedToolNames: string[] = [];
     let usage: RunResult['usage'] = null;

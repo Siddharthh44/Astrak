@@ -8,7 +8,7 @@ import { ApiError, forbidden, notFound } from '../http/errors.js';
 import type { WorkOrderRepository } from '../maintenance/repository.js';
 import { env } from '../config/env.js';
 import { whereScope } from '../requirements/routes.js';
-import type { AIProvider, AIRequest, AITask, AIStatus, ScopedRecord } from './contracts.js';
+import type { AIProvider, AIProviderAvailability, AIRequest, AITask, AIStatus, ScopedRecord } from './contracts.js';
 import { AICancelledError, AIConcurrencyLimitError, AIOrchestrator, AIOperationRejectedError, AIProvidersUnavailableError, type AIProviderHealth } from './orchestrator.js';
 import { createAITools, allowedToolsByTask } from './tools.js';
 
@@ -43,7 +43,7 @@ export type AIAnswer = {
   dataFreshAt: string | null;
   missingInformation: string[];
   uncertainty: string | null;
-  provider: { alias: string | null; fallbackUsed: boolean };
+  provider: { alias: string | null; model?: string | null; fallbackUsed: boolean };
 };
 type InteractionReference = { type: string; id: string };
 type InteractionLike = { requestedById: string; inputRecordRefs: unknown };
@@ -62,6 +62,12 @@ function parseCircuitBreaker(value: unknown) {
     failureThreshold: Number.isInteger(failureThreshold) && failureThreshold >= 1 && failureThreshold <= 10 ? failureThreshold : 3,
     openSeconds: Number.isInteger(openSeconds) && openSeconds >= 1 && openSeconds <= 3600 ? openSeconds : 30,
   };
+}
+function operationalQuery(question: string): 'available-equipment' | 'preventive-maintenance' | null {
+  const normalized = question.toLocaleLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  if (['which equipment is currently available', 'list currently available equipment'].includes(normalized)) return 'available-equipment';
+  if (['which assets require preventive maintenance soon', 'which equipment is approaching its next 250 hour service', 'which equipment is approaching maintenance soon'].includes(normalized)) return 'preventive-maintenance';
+  return null;
 }
 function dateStart(value: string) { return new Date(`${value}T00:00:00+05:30`); }
 function dateEndExclusive(value: string) { return new Date(dateStart(value).getTime() + 24 * 60 * 60 * 1000); }
@@ -93,6 +99,88 @@ export class AIService {
     const user = await this.deps.repository.findUserById(actorId);
     if (!user || user.status !== 'ACTIVE') throw forbidden();
     return { id: user.id, role: user.role, status: user.status, permissions: effectivePermissions(user.role, user.grants), projectIds: user.projectIds, siteIds: user.siteIds };
+  }
+
+  private async runOperationalDataQuery(request: AIRequest, requestId: string, startedAt: Date, query: 'available-equipment' | 'preventive-maintenance'): Promise<AIAnswer> {
+    const actor = await this.currentActor(request.actorId);
+    if (!actor.permissions.includes('ai.use') || !actor.permissions.includes('equipment.read')) throw forbidden();
+    const signal = request.signal ?? new AbortController().signal;
+    const records: ScopedRecord[] = [];
+    let answer: string;
+    let visualizations: unknown[];
+    let toolNames: string[];
+
+    if (query === 'available-equipment') {
+      if (typeof request.context?.projectId === 'string' && !await this.deps.repository.findProjectInScope(request.context.projectId, actor)) throw notFound();
+      if (typeof request.context?.siteId === 'string' && !await this.deps.repository.findSiteInScope(request.context.siteId, actor)) throw notFound();
+      const allRows: Awaited<ReturnType<AstrakRepository['listEquipment']>>['rows'] = [];
+      const pageSize = 25;
+      let page = 1;
+      let total = 0;
+      do {
+        if (signal.aborted) throw new AICancelledError();
+        const result = await this.deps.repository.listEquipment(actor, page, pageSize, { status: 'AVAILABLE', ...(typeof request.context?.projectId === 'string' ? { projectId: request.context.projectId } : {}), ...(typeof request.context?.siteId === 'string' ? { siteId: request.context.siteId } : {}) }, 'equipmentCode', 'asc');
+        total = result.total;
+        allRows.push(...result.rows);
+        page += 1;
+      } while (allRows.length < total && page <= Math.ceil(total / pageSize));
+      const ids = allRows.map((item) => item.id);
+      const equipment = ids.length ? await this.deps.db.equipment.findMany({ where: { id: { in: ids } }, select: { id: true, category: { select: { name: true } } } }) : [];
+      const categoryById = new Map(equipment.map((item) => [item.id, item.category?.name ?? null]));
+      const projectIds = [...new Set(allRows.map((item) => item.currentProjectId).filter((id): id is string => Boolean(id)))];
+      const siteIds = [...new Set(allRows.map((item) => item.currentSiteId).filter((id): id is string => Boolean(id)))];
+      const [projects, sites] = await Promise.all([
+        projectIds.length ? this.deps.db.project.findMany({ where: { id: { in: projectIds } }, select: { id: true, name: true, code: true } }) : [],
+        siteIds.length ? this.deps.db.site.findMany({ where: { id: { in: siteIds } }, select: { id: true, name: true, code: true } }) : [],
+      ]);
+      const projectById = new Map(projects.map((item) => [item.id, item.code ? `${item.name} (${item.code})` : item.name]));
+      const siteById = new Map(sites.map((item) => [item.id, item.code ? `${item.name} (${item.code})` : item.name]));
+      const rows = allRows.map((item) => {
+        const category = categoryById.get(item.id) ?? item.type ?? null;
+        const location = [item.currentProjectId ? projectById.get(item.currentProjectId) : null, item.currentSiteId ? siteById.get(item.currentSiteId) : null].filter(Boolean).join(' / ') || null;
+        records.push({ type: 'EQUIPMENT', id: item.id, facts: { equipmentCode: item.equipmentCode, name: item.name, category, location, status: item.currentStatus } });
+        return { equipmentCode: item.equipmentCode, name: item.name, category: category ?? '—', location: location ?? 'Not recorded', status: item.currentStatus };
+      });
+      answer = `Found ${total} equipment ${total === 1 ? 'unit' : 'units'} currently classified as available in your authorized scope. This reflects Astrak’s current equipment status records.`;
+      visualizations = [{ kind: 'TABLE', title: 'Available Equipment', columns: [
+        { key: 'equipmentCode', label: 'Equipment ID', unit: null }, { key: 'name', label: 'Equipment', unit: null },
+        { key: 'category', label: 'Category', unit: null }, { key: 'location', label: 'Current location', unit: null }, { key: 'status', label: 'Availability', unit: null },
+      ], rows }];
+      toolNames = ['equipment.search'];
+    } else {
+      if (!actor.permissions.includes('maintenance.read')) throw forbidden();
+      const tool = this.tools.find((candidate) => candidate.name === 'maintenance.search');
+      if (!tool) throw new ApiError(503, 'AI_DATA_QUERY_UNAVAILABLE', 'Maintenance data lookup is temporarily unavailable.');
+      const maintenanceRows: ScopedRecord[] = [];
+      for (const status of ['UPCOMING', 'DUE', 'OVERDUE'] as const) {
+        if (signal.aborted) throw new AICancelledError();
+        const rows = await tool.execute({ status, limit: 25 }, request.actorId, signal, request.context ?? {});
+        maintenanceRows.push(...rows);
+      }
+      records.push(...maintenanceRows);
+      const rows = maintenanceRows.map((record) => ({
+        maintenanceStatus: String(record.facts.maintenanceStatus ?? '—'), equipmentCode: String(record.facts.equipmentCode ?? '—'),
+        name: String(record.facts.name ?? '—'), currentVerifiedHours: record.facts.currentVerifiedHours ?? '—',
+        nextServiceThreshold: record.facts.nextServiceThreshold ?? '—', hoursUntilNextService: record.facts.hoursUntilNextService ?? '—',
+        recommendedAction: record.facts.maintenanceStatus === 'OVERDUE' ? 'Schedule service as soon as operationally safe.' : record.facts.maintenanceStatus === 'DUE' ? 'Arrange service at the next safe opportunity.' : 'Plan service before the remaining operating-hour allowance is reached.',
+      }));
+      const counts = { UPCOMING: rows.filter((item) => item.maintenanceStatus === 'UPCOMING').length, DUE: rows.filter((item) => item.maintenanceStatus === 'DUE').length, OVERDUE: rows.filter((item) => item.maintenanceStatus === 'OVERDUE').length };
+      answer = rows.length
+        ? `The shared 250-hour maintenance engine found ${counts.OVERDUE} overdue, ${counts.DUE} due and ${counts.UPCOMING} approaching service in your authorized scope. Prioritize overdue assets first, then due assets; plan upcoming service against the remaining verified hours.`
+        : 'The shared 250-hour maintenance engine found no equipment approaching, due for, or overdue for service in your authorized scope.';
+      visualizations = [{ kind: 'TABLE', title: 'Preventive Maintenance Priorities', columns: [
+        { key: 'maintenanceStatus', label: 'Maintenance status', unit: null }, { key: 'equipmentCode', label: 'Equipment ID', unit: null },
+        { key: 'name', label: 'Equipment', unit: null }, { key: 'currentVerifiedHours', label: 'Verified hours', unit: 'h' },
+        { key: 'nextServiceThreshold', label: 'Next service', unit: 'h' }, { key: 'hoursUntilNextService', label: 'Hours remaining', unit: 'h' },
+        { key: 'recommendedAction', label: 'Recommended action', unit: null },
+      ], rows }];
+      toolNames = ['maintenance.search'];
+    }
+
+    const result = { status: 'COMPLETED' as const, answer, recommendations: [], visualizations, missingInformation: [], uncertainty: null };
+    const internalSource = { alias: 'astrak-database', model: null, fallbackUsed: false };
+    const interactionId = await this.persistInteraction({ actorId: request.actorId, requestId, task: request.task, startedAt, status: result.status, providerAlias: internalSource.alias, records, latencyMs: Date.now() - startedAt.getTime(), toolNames, answer: { interactionId: '', ...result, dataFreshAt: new Date().toISOString(), provider: internalSource } });
+    return { interactionId, ...result, dataFreshAt: new Date().toISOString(), provider: internalSource };
   }
 
   private async savedSettings(): Promise<AISettingsValue> {
@@ -186,10 +274,53 @@ export class AIService {
     return value;
   }
 
-  async providerHealth(): Promise<{ checkedAt: string; providers: AIProviderHealth[] }> {
+  async providerHealth(): Promise<{ checkedAt: string; enabled: boolean; primaryProvider: string | null; configurationStatus: AIProviderHealth['status']; issues: string[]; providers: AIProviderHealth[] }> {
+    const saved = await this.savedSettings();
     const settings = await this.readSettings();
     const orchestrator = await this.orchestrator();
-    return { checkedAt: new Date().toISOString(), providers: orchestrator.providerHealth().map((provider) => ({ ...provider, status: settings.enabled ? provider.status : provider.status === 'UNCONFIGURED' ? 'UNCONFIGURED' : 'DISABLED' })) };
+    const approved = new Set(env.AI_APPROVED_PROVIDER_ALIASES);
+    const registry = new Map((this.deps.providers ?? []).map((provider) => [provider.alias, provider]));
+    const issues: string[] = [];
+    if (!env.AI_ENABLED) issues.push('Set backend AI_ENABLED=true.');
+    if (!saved.enabled) issues.push('Enable the existing ai_settings record through the administrator configuration endpoint.');
+    if (!env.GROQ_API_KEY) issues.push('GROQ_API_KEY is missing from the backend environment.');
+    if (!approved.has('groq')) issues.push('Add groq to AI_APPROVED_PROVIDER_ALIASES.');
+    if (saved.primaryProvider !== 'groq') issues.push('Set ai_settings.primaryProvider to groq.');
+    if (saved.primaryProvider === 'groq' && saved.fallbackOrder.includes('groq')) issues.push('The primary provider must not also appear in the database fallbackOrder; it is already tried first.');
+    if (env.GROQ_MODEL !== 'openai/gpt-oss-20b') issues.push('GROQ_MODEL is not the requested supported model openai/gpt-oss-20b.');
+
+    const mappedStatus = (availability: AIProviderAvailability): AIProviderHealth['status'] => availability;
+    const providers = await Promise.all(orchestrator.providerHealth().map(async (provider) => {
+      let status: AIProviderHealth['status'];
+      if (!env.AI_ENABLED || !saved.enabled) status = 'AI_DISABLED';
+      else if (!approved.has(provider.alias) || saved.primaryProvider !== provider.alias) status = 'PROVIDER_NOT_CONFIGURED';
+      else if (provider.alias === 'groq' && !env.GROQ_API_KEY) status = 'API_KEY_MISSING';
+      else {
+        const adapter = registry.get(provider.alias);
+        if (!adapter) status = provider.alias === 'groq' ? 'API_KEY_MISSING' : 'PROVIDER_NOT_CONFIGURED';
+        else if (adapter.verifyAvailability) {
+          const controller = new AbortController();
+          const timeout = setTimeout(() => controller.abort(), 5_500);
+          try { status = mappedStatus(await adapter.verifyAvailability(controller.signal)); }
+          catch { status = 'PROVIDER_UNAVAILABLE'; }
+          finally { clearTimeout(timeout); }
+        } else status = provider.status === 'HEALTHY' ? 'OPERATIONAL' : provider.status;
+      }
+      if (provider.alias === 'groq' && status !== 'OPERATIONAL' && status !== 'AI_DISABLED' && status !== 'API_KEY_MISSING' && status !== 'PROVIDER_NOT_CONFIGURED') {
+        const descriptions: Record<string, string> = {
+          INVALID_CREDENTIALS: 'Groq rejected the configured credentials.',
+          UNSUPPORTED_MODEL: 'Groq does not currently offer the configured model.',
+          PROVIDER_UNAVAILABLE: 'Groq provider availability could not be verified.',
+          RATE_LIMITED: 'Groq is rate limiting availability checks.',
+          QUOTA_EXHAUSTED: 'Groq quota or billing capacity is exhausted.',
+        };
+        if (descriptions[status]) issues.push(descriptions[status]!);
+      }
+      return { ...provider, status };
+    }));
+    const primary = providers.find((provider) => provider.alias === 'groq');
+    const configurationStatus = primary?.status ?? (!env.AI_ENABLED || !saved.enabled ? 'AI_DISABLED' : !env.GROQ_API_KEY ? 'API_KEY_MISSING' : 'PROVIDER_NOT_CONFIGURED');
+    return { checkedAt: new Date().toISOString(), enabled: settings.enabled, primaryProvider: settings.primaryProvider, configurationStatus, issues, providers };
   }
 
   private async verifyRecords(actorId: string, records: readonly ScopedRecord[]) {
@@ -246,6 +377,12 @@ export class AIService {
 
   async run(request: AIRequest, requestId: string): Promise<AIAnswer> {
     const startedAt = new Date();
+    const deterministicQuery = request.task === 'operations-assistant' ? operationalQuery(request.question) : null;
+    if (deterministicQuery) {
+      const config = await this.savedSettings();
+      if (config.features[FEATURE_BY_TASK[request.task]] === false) throw new ApiError(503, 'AI_FEATURE_DISABLED', 'This AI capability is disabled by the administrator.');
+      return this.runOperationalDataQuery(request, requestId, startedAt, deterministicQuery);
+    }
     let result;
     try {
       const config = await this.savedSettings();
@@ -271,12 +408,12 @@ export class AIService {
       latencyMs: Date.now() - startedAt.getTime(), toolNames: result.toolNames, usage: result.usage,
       answer: {
         interactionId: '', ...result.result, dataFreshAt: new Date().toISOString(),
-        provider: { alias: result.providerAlias, fallbackUsed: result.fallbackUsed },
+        provider: { alias: result.providerAlias, model: result.model, fallbackUsed: result.fallbackUsed },
       },
     });
     return {
       interactionId, ...result.result, dataFreshAt: new Date().toISOString(),
-      provider: { alias: result.providerAlias, fallbackUsed: result.fallbackUsed },
+      provider: { alias: result.providerAlias, model: result.model, fallbackUsed: result.fallbackUsed },
     };
   }
 
