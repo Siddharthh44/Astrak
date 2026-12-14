@@ -68,7 +68,8 @@ export class GroqProvider implements AIProvider {
         body: JSON.stringify({
           model: this.options.model,
           temperature: 0,
-          max_completion_tokens: 4096,
+          max_completion_tokens: collectFacts ? 768 : 1024,
+          ...(this.options.model.startsWith('openai/gpt-oss-') ? { reasoning_effort: 'low' } : {}),
           ...(collectFacts ? {
             tools: request.tools.map((tool) => ({ type: 'function', function: { name: tool.name, description: tool.description, parameters: tool.inputSchema } })),
             tool_choice: 'required',

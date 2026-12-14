@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { connectReview } from './review-target.js';
-import { admins, dateFrom, demoCredentials, directors, engineers, equipment, managers, projects } from './review-fixtures.js';
+import { admins, dateFrom, demoCredentials, directors, engineers, equipment, inspectionDocument, managers, projects } from './review-fixtures.js';
 import { expectStatus, hostedSession, runHostedJob } from './hosted-review-client.js';
 
 const { db } = await connectReview('runtime');
@@ -10,20 +10,81 @@ const { passwords, anchor } = await demoCredentials();
 const modes = process.argv.slice(2);
 try {
   const admin = await hostedSession(admins[0], passwords);
+  if (modes.includes('--meters')) {
+    const verifier = await hostedSession(engineers[2], passwords);
+    for (const asset of equipment.filter(row => row.slot === 0)) {
+      const submitter = await hostedSession(managers[asset.projectIndex], passwords);
+      const equipmentId = asset.data.id;
+      const idempotencyKey = `review-due-meter-${asset.data.equipmentCode}`;
+      let row = await db.hourReading.findUnique({ where: { equipmentId_source_idempotencyKey: { equipmentId, source: 'MANUAL', idempotencyKey } } });
+      if (!row) {
+        const current = await db.equipment.findUniqueOrThrow({ where: { id: equipmentId } });
+        if (current.currentStatus !== 'AVAILABLE' || Number(current.latestVerifiedHours) !== asset.baseline + asset.workingHours || Number(current.lastMaintenanceHours) !== asset.baseline) {
+          throw new Error(`Release and meter prerequisites have changed for ${asset.data.equipmentCode}.`);
+        }
+        const { data } = await submitter.json<{ id: string }>(`/equipment/${equipmentId}/hour-readings`, { method: 'POST', status: 201, body: {
+          source: 'MANUAL', idempotencyKey, readAt: dateFrom(anchor, -1, 4).toISOString(), submittedHours: asset.baseline + 250,
+          remarks: 'Synthetic yard meter check after release and the verified repair.',
+        } });
+        row = await db.hourReading.findUniqueOrThrow({ where: { id: data.id } });
+      }
+      if (row.status === 'SUBMITTED') await verifier.json(`/hour-readings/${row.id}/verify`, { method: 'POST', body: { decision: 'VERIFY' } });
+      const detail = await admin.json<{ currentStatus: string; version?: number }>(`/equipment/${equipmentId}`);
+      if (detail.data.currentStatus === 'AVAILABLE') await admin.json(`/equipment/${equipmentId}/status-transitions`, { method: 'POST', body: {
+        toStatus: 'IDLE', reason: 'Synthetic reserve asset standing by at the plant yard.', expectedVersion: detail.data.version ?? 1,
+      } });
+    }
+    console.log('Verified the 250-hour due boundary on six released reserve assets.');
+  }
+  if (modes.includes('--refinements')) {
+    const manager = await hostedSession(managers[0], passwords);
+    const engineer = await hostedSession(engineers[0], passwords);
+    const sample = equipment[8];
+    const original = await db.hourReading.findUniqueOrThrow({ where: { equipmentId_source_idempotencyKey: {
+      equipmentId: sample.data.id, source: 'MANUAL', idempotencyKey: `review-v1-current-meter-${sample.index}`,
+    } } });
+    let correction = await db.hourReading.findFirst({ where: { supersedesReadingId: original.id } });
+    if (!correction && original.status === 'SUBMITTED') {
+      const corrected = await manager.json<{ id: string }>(`/hour-readings/${original.id}/corrections`, { method: 'POST', status: 201,
+        body: { correctedHours: Number(original.submittedHours) + 1, reason: 'Synthetic correction confirmed against the signed shift register.' } });
+      correction = await db.hourReading.findUniqueOrThrow({ where: { id: corrected.data.id } });
+    }
+    if (correction?.status === 'SUBMITTED') await engineer.json(`/hour-readings/${correction.id}/verify`, { method: 'POST', body: { decision: 'VERIFY' } });
+    assert.equal((await db.hourReading.findUniqueOrThrow({ where: { id: original.id } })).status, 'SUPERSEDED');
+
+    const breakdown = await db.breakdown.findFirstOrThrow({ where: { equipmentId: sample.data.id, status: { in: ['REPORTED', 'AWAITING_PARTS'] } } });
+    if (breakdown.status === 'REPORTED') await engineer.json(`/breakdowns/${breakdown.id}/status`, { method: 'POST', body: {
+      status: 'AWAITING_PARTS', expectedVersion: breakdown.version, reason: 'Synthetic diagnosis complete; replacement relay requested.',
+    } });
+
+    const from = projects[2];
+    const destination = projects[0];
+    const asset = equipment.find(row => row.projectIndex === 2 && row.slot === 1)!;
+    const director = await hostedSession(directors[0], passwords);
+    const reason = 'Astrak review / Transfer released plant from Chennai to Bengaluru standby';
+    type MovementState = { id: string; status: string; version: number };
+    let movement: MovementState | null = await db.movement.findFirst({ where: { equipmentId: asset.data.id, reason } });
+    if (!movement) movement = (await admin.json<MovementState>('/movements', { method: 'POST', status: 201, body: {
+      equipmentId: asset.data.id, reason,
+      from: { kind: 'POOL', projectId: from.project.id, siteId: null, label: 'Chennai plant yard' },
+      to: { kind: 'SITE', projectId: destination.project.id, siteId: destination.sites[1].id, label: destination.sites[1].name },
+    } })).data;
+    for (const [status, action] of [['REQUESTED', 'approve'], ['APPROVED', 'dispatch'], ['IN_TRANSIT', 'receive']]) {
+      if (movement.status === status) movement = (await director.json<MovementState>(`/movements/${movement.id}/${action}`, { method: 'POST', body: { expectedVersion: movement.version } })).data;
+    }
+    assert.equal(movement.status, 'RECEIVED');
+    assert.equal((await db.equipment.findUniqueOrThrow({ where: { id: asset.data.id } })).currentSiteId, destination.sites[1].id);
+    console.log('Verified a superseded reading and correction, a repair awaiting parts, and a cross-project transfer.');
+  }
   if (!modes.length || modes.includes('--files')) {
     const secondAdmin = await hostedSession(admins[1], passwords);
     let uploaded = 0;
     for (const asset of equipment.filter(row => row.index % 2 === 0).slice(0, 25)) {
-      const fileName = `Astrak-Review-${asset.data.equipmentCode}-Inspection.csv`;
+      const { fileName, content } = inspectionDocument(asset);
       const prior = await db.attachment.findFirst({ where: { ownerType: 'EQUIPMENT', ownerId: asset.data.id, fileName, deletedAt: null } });
       if (!prior) {
         const body = new FormData();
         body.set('ownerType', 'EQUIPMENT'); body.set('ownerId', asset.data.id);
-        const content = ['Record class,Asset,Inspection item,Recorded observation',
-          `Synthetic demonstration,${asset.data.equipmentCode},Asset plate,${asset.data.manufacturer} ${asset.data.model}`,
-          `Synthetic demonstration,${asset.data.equipmentCode},Service register,Illustrative accumulated hours ${asset.baseline + asset.workingHours}`,
-          `Synthetic demonstration,${asset.data.equipmentCode},Handover checklist,Compare the signed plant register with the meter display before dispatch`,
-          `Synthetic demonstration,${asset.data.equipmentCode},Document scope,Fictional inspection checklist for ${asset.site.name}`].join('\r\n');
         body.set('file', new Blob([content], { type: 'text/csv' }), fileName);
         const uploader = uploaded < 15 ? admin : secondAdmin;
         const { data } = await uploader.json<{ id: string; scanStatus: string }>('/attachments', { method: 'POST', body, status: 201 });
@@ -96,7 +157,7 @@ try {
       'Use equipment.search to find available plant for this project. Briefly describe the current equipment records.',
       'Use maintenance.search to report assets approaching their next 250-hour threshold in this project. Base the answer on verified readings.',
     ];
-    for (const person of people) {
+    const runActor = async (person: typeof people[number]) => {
       const actor = await hostedSession(person, passwords);
       const projectId = projects[person.projectIndexes[0]].project.id;
       for (const question of questions) {
@@ -109,11 +170,15 @@ try {
           assert.equal(row.requestedById, person.id);
           if (data.status !== 'COMPLETED' || !Array.isArray(row.inputRecordRefs) || !row.inputRecordRefs.length) continue;
           succeeded[marker] = data.interactionId;
-          await writeFile(path, JSON.stringify(succeeded, null, 2));
         } catch (error) {
           console.error(error instanceof Error ? error.message : 'Hosted Groq operation failed.');
         }
       }
+    };
+    for (let index = 0; index < people.length; index += 3) {
+      const outcomes = await Promise.allSettled(people.slice(index, index + 3).map(runActor));
+      await writeFile(path, JSON.stringify(succeeded, null, 2));
+      for (const outcome of outcomes) if (outcome.status === 'rejected') throw outcome.reason;
       console.log(`Groq queries persisted with scoped record references: ${Object.keys(succeeded).length}.`);
     }
     if (Object.keys(succeeded).length < 30) process.exitCode = 1;

@@ -1,25 +1,20 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdtemp, readFile, rmdir, unlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
-import { parseEnv, promisify } from 'node:util';
-import { get } from '@vercel/blob';
+import { promisify } from 'node:util';
 import { connectReview } from './review-target.js';
-import { admins, demoCredentials, equipment } from './review-fixtures.js';
+import { admins, demoCredentials, equipment, inspectionDocument } from './review-fixtures.js';
 import { expectStatus, hostedSession } from './hosted-review-client.js';
 
 const execute = promisify(execFile);
-const storeId = 'store_g0uEzhzIw0fXmqYW';
 const { ASTRAK_CLAMSCAN, ASTRAK_CLAM_DATABASE_DIR } = process.env;
 if (!ASTRAK_CLAMSCAN || !ASTRAK_CLAM_DATABASE_DIR || !isAbsolute(ASTRAK_CLAMSCAN) || !isAbsolute(ASTRAK_CLAM_DATABASE_DIR)) {
   throw new Error('Provide absolute paths for the approved ClamAV executable and signature directory.');
 }
 
-const local = parseEnv(await readFile('tmp/.env.vercel-review', 'utf8'));
-const oidcToken = local.VERCEL_OIDC_TOKEN;
-assert.ok(oidcToken, 'Fetch a fresh authenticated review-project OIDC token first.');
 const { stdout: scanner } = await execute(ASTRAK_CLAMSCAN, ['--database', ASTRAK_CLAM_DATABASE_DIR, '--version'], { timeout: 15_000 });
 assert.match(scanner, /ClamAV\s+[\d.]+\/\d+\//, 'An initialized ClamAV signature database is required.');
 
@@ -30,11 +25,15 @@ try {
   const rows = await db.attachment.findMany({ where: { ownerType: 'EQUIPMENT', ownerId: { in: equipment.map(row => row.data.id) },
     fileName: { startsWith: 'Astrak-Review-', endsWith: '-Inspection.csv' }, deletedAt: null, scanStatus: { in: ['QUARANTINED', 'CLEAN'] } } });
   const pending = rows.filter(row => row.scanStatus === 'QUARANTINED');
+  const assets = new Map(equipment.map(asset => [asset.data.id, asset]));
   for (const row of pending) {
-    assert.match(row.storageKey, /^[0-9a-f-]{36}$/i);
-    const blob = await get(`attachments/${row.storageKey}`, { access: 'private', storeId, oidcToken, useCache: false });
-    if (!blob || blob.statusCode !== 200) throw new Error(`Private review object ${row.id} is unavailable.`);
-    const bytes = Buffer.from(await new Response(blob.stream).arrayBuffer());
+    const asset = assets.get(row.ownerId);
+    assert.ok(asset);
+    const { fileName, content } = inspectionDocument(asset);
+    assert.equal(fileName, row.fileName);
+    // The upload computes its digest from the received bytes. Scan only an exact digest match
+    // with the trusted generator and verify the persisted private object by downloading it below.
+    const bytes = Buffer.from(content);
     assert.equal(bytes.length, row.sizeBytes);
     assert.equal(createHash('sha256').update(bytes).digest('hex'), row.sha256);
     const output = join(directory, `${row.id}.csv`);

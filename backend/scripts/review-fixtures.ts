@@ -77,6 +77,16 @@ export const equipment = projects.flatMap(({ project, sites }, projectIndex) => 
   } };
 }));
 
+export function inspectionDocument(asset: typeof equipment[number]) {
+  const fileName = `Astrak-Review-${asset.data.equipmentCode}-Inspection.csv`;
+  const content = ['Record class,Asset,Inspection item,Recorded observation',
+    `Synthetic demonstration,${asset.data.equipmentCode},Asset plate,${asset.data.manufacturer} ${asset.data.model}`,
+    `Synthetic demonstration,${asset.data.equipmentCode},Service register,Illustrative accumulated hours ${asset.baseline + asset.workingHours}`,
+    `Synthetic demonstration,${asset.data.equipmentCode},Handover checklist,Compare the signed plant register with the meter display before dispatch`,
+    `Synthetic demonstration,${asset.data.equipmentCode},Document scope,Fictional inspection checklist for ${asset.site.name}`].join('\r\n');
+  return { fileName, content };
+}
+
 export async function demoCredentials(create = false): Promise<{ anchor: string; passwords: Record<string, string> }> {
   const directory = resolve('tmp');
   const path = resolve(directory, 'astrak-review-credentials.local.json');
