@@ -1,6 +1,7 @@
 import { Router, type RequestHandler } from 'express';
 import type { PrismaClient } from '@prisma/client';
-import { createSchedulerInvocation, schedulerTokenMatches } from './scheduler-adapter.js';
+import { Prisma } from '@prisma/client';
+import { createSchedulerInvocation, SchedulerPhaseError, schedulerTokenMatches } from './scheduler-adapter.js';
 import { processNextImportJob } from '../imports/worker.js';
 import { processNextReportExportJob, recoverStaleReportExportJobs } from '../reports/jobs.js';
 import type { ReportExportStorage } from '../reports/storage.js';
@@ -21,8 +22,11 @@ export function createSchedulerRouter(db: PrismaClient, options: { token: string
     try {
       const result = await invoke();
       res.status(200).json({ status: 'complete', ...result });
-    } catch {
-      req.log?.error({ errorType: 'SchedulerBatchError' }, 'Private scheduled notification batch failed');
+    } catch (error) {
+      const phase = error instanceof SchedulerPhaseError ? error.phase : undefined;
+      const cause = error instanceof SchedulerPhaseError ? error.cause : error;
+      const databaseCode = cause instanceof Prisma.PrismaClientKnownRequestError ? cause.code : undefined;
+      req.log?.error({ phase, databaseCode, errorType: 'SchedulerBatchError' }, 'Private scheduled notification batch failed');
       res.status(503).json({ error: { code: 'DEPENDENCY_UNAVAILABLE', message: 'The scheduled batch could not complete.', requestId: req.requestId } });
     }
   };
