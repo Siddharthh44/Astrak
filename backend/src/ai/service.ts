@@ -392,7 +392,9 @@ export class AIService {
       if (error instanceof ApiError && error.code === 'AI_FEATURE_DISABLED') throw error;
       if (error instanceof AIConcurrencyLimitError) throw new ApiError(429, 'RATE_LIMITED', 'An AI request is already running for this account.');
       const status: AIStatus = error instanceof AIProvidersUnavailableError ? 'PROVIDERS_UNAVAILABLE' : 'REJECTED_BY_VALIDATION';
-      const validationIssues = error instanceof AIProvidersUnavailableError ? [] : [error instanceof AICancelledError ? 'REQUEST_CANCELLED' : 'AI_REQUEST_REJECTED'];
+      const validationIssues = [error instanceof AIProvidersUnavailableError
+        ? error.failureCode
+        : error instanceof AICancelledError ? 'REQUEST_CANCELLED' : 'AI_REQUEST_REJECTED'];
       if (error instanceof AIProvidersUnavailableError || error instanceof AICancelledError || error instanceof AIOperationRejectedError || error instanceof ApiError) {
         await this.persistInteraction({ actorId: request.actorId, requestId, task: request.task, startedAt, status, latencyMs: Date.now() - startedAt.getTime(), validationIssues });
       }

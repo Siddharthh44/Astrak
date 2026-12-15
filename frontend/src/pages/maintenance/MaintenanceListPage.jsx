@@ -77,6 +77,7 @@ export function MaintenanceListPage() {
   const [completeHours, setCompleteHours] = useState('');
   const [technician, setTechnician] = useState('');
   const [actionsTaken, setActionsTaken] = useState('');
+  const [completionParts, setCompletionParts] = useState([]);
   const [completing, setCompleting] = useState(false);
   const [completeError, setCompleteError] = useState(null);
 
@@ -161,6 +162,9 @@ export function MaintenanceListPage() {
     setCompleteHours(verifiedHours !== '' ? String(verifiedHours) : '');
     setTechnician(user?.fullName || '');
     setActionsTaken('');
+    setCompletionParts((order.parts || []).map(part => ({
+      ...part, quantity: String(part.quantity), unit: part.unit || '', key: crypto.randomUUID(),
+    })));
     setCompleteError(null);
   };
 
@@ -175,6 +179,11 @@ export function MaintenanceListPage() {
       setCompleteError('Maintenance hours must be a valid non-negative number.');
       return;
     }
+    if (completionParts.some(part => !part.name.trim() || part.quantity === '' ||
+      !Number.isFinite(Number(part.quantity)) || Number(part.quantity) < 0)) {
+      setCompleteError('Enter a part name and a valid quantity for each part.');
+      return;
+    }
 
     setCompleting(true);
     try {
@@ -182,6 +191,9 @@ export function MaintenanceListPage() {
         maintenanceHours: hoursNum,
         technician: technician.trim() || null,
         actionsTaken: actionsTaken.trim() || null,
+        parts: completionParts.map(({ name, quantity, unit }) => ({
+          name: name.trim(), quantity: Number(quantity), unit: unit.trim() || null,
+        })),
       });
 
       setActionSuccess('Work order submitted for verification (AWAITING_VERIFICATION).');
@@ -877,6 +889,26 @@ export function MaintenanceListPage() {
                 />
               </div>
 
+              <fieldset>
+                <legend>Parts used</legend>
+                {completionParts.map(part => {
+                  const update = (field, value) => setCompletionParts(current => current.map(item =>
+                    item.key === part.key ? { ...item, [field]: value } : item));
+                  return (
+                    <div key={part.key} style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                      <label>Part name <input required maxLength={200} value={part.name} onChange={e => update('name', e.target.value)} /></label>
+                      <label>Quantity <input required type="number" min="0" step="any" value={part.quantity} onChange={e => update('quantity', e.target.value)} /></label>
+                      <label>Unit <input maxLength={80} value={part.unit} onChange={e => update('unit', e.target.value)} /></label>
+                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => setCompletionParts(current =>
+                        current.filter(item => item.key !== part.key))}>Remove part</button>
+                    </div>
+                  );
+                })}
+                <button type="button" className="btn btn-secondary btn-sm" disabled={completionParts.length >= 500}
+                  onClick={() => setCompletionParts(current => [
+                    ...current, { key: crypto.randomUUID(), name: '', quantity: '1', unit: '' },
+                  ])}>Add part</button>
+              </fieldset>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
                 <button
                   type="button"

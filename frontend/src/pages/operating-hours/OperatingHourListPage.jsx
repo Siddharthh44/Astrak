@@ -54,6 +54,7 @@ export function OperatingHourListPage() {
 
   const handleSubmitReading = async (e) => {
     e.preventDefault();
+    if (!selectedEquipment || submitting) return;
     setFormError(null);
     const hoursNum = parseFloat(submittedHours);
 
@@ -135,7 +136,7 @@ export function OperatingHourListPage() {
             <span>Refresh</span>
           </button>
           {canSubmit && (
-            <button className="btn btn-primary" onClick={() => { setFormError(null); setShowSubmitModal(true); }}>
+            <button className="btn btn-primary" disabled={!selectedEquipment} onClick={() => { setFormError(null); setShowSubmitModal(true); }}>
               <Plus size={16} />
               <span>Submit Reading</span>
             </button>
@@ -471,7 +472,7 @@ export function OperatingHourListPage() {
                 <button
                   type="submit"
                   className="btn btn-primary"
-                  disabled={submitting}
+                  disabled={submitting || !selectedEquipment}
                 >
                   {submitting ? 'Submitting to Backend...' : 'Submit Reading'}
                 </button>

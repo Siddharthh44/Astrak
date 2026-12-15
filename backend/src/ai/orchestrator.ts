@@ -64,7 +64,10 @@ const providerTurnSchema = z.discriminatedUnion('kind', [
 ]);
 
 export class AIProvidersUnavailableError extends Error {
-  constructor() { super('Configured AI providers are unavailable.'); this.name = 'AIProvidersUnavailableError'; }
+  constructor(readonly failureCode = 'PROVIDER_NOT_CONFIGURED') {
+    super('Configured AI providers are unavailable.');
+    this.name = 'AIProvidersUnavailableError';
+  }
 }
 export class AICancelledError extends Error {
   constructor() { super('AI request was cancelled.'); this.name = 'AICancelledError'; }
@@ -239,13 +242,18 @@ export class AIOrchestrator {
       const aliases = this.aliases.filter((alias) => this.providerByAlias.has(alias));
       if (aliases.length === 0) throw new AIProvidersUnavailableError();
       let invalidProviderOutput = false;
+      let failureCode = 'PROVIDER_NOT_CONFIGURED';
       for (const alias of aliases) {
         if (requestSignal.controller.signal.aborted) throw new AICancelledError();
         const provider = this.providerByAlias.get(alias)!;
         const state = this.health.get(alias)!;
-        if (state.openUntil > Date.now()) continue;
+        if (state.openUntil > Date.now()) {
+          failureCode = 'CIRCUIT_OPEN';
+          continue;
+        }
         if (!provider.capabilities.structuredOutput) {
           state.lastErrorCode = 'UNSUPPORTED_CAPABILITY';
+          failureCode = state.lastErrorCode;
           continue;
         }
         const started = Date.now();
@@ -258,6 +266,7 @@ export class AIOrchestrator {
           if (error instanceof AIProviderError && error.code === 'INVALID_RESPONSE') invalidProviderOutput = true;
           state.failures += 1;
           state.lastErrorCode = error instanceof AIProviderError ? error.code : 'UNKNOWN';
+          failureCode = state.lastErrorCode;
           state.latencyMs = Date.now() - started;
           if (state.failures >= this.options.failureThreshold) state.openUntil = Date.now() + this.options.circuitOpenSeconds * 1000;
           if (error instanceof AIProviderError && error.retryable) {
@@ -273,6 +282,7 @@ export class AIOrchestrator {
                 if (retryError instanceof ApiError || retryError instanceof AICancelledError || retryError instanceof AIOperationRejectedError) throw retryError;
                 if (retryError instanceof AIProviderError && retryError.code === 'INVALID_RESPONSE') invalidProviderOutput = true;
                 state.lastErrorCode = retryError instanceof AIProviderError ? retryError.code : 'UNKNOWN';
+                failureCode = state.lastErrorCode;
                 state.failures += 1;
                 if (state.failures >= this.options.failureThreshold) state.openUntil = Date.now() + this.options.circuitOpenSeconds * 1000;
                 if (!(retryError instanceof AIProviderError) || !retryError.retryable) break;
@@ -282,7 +292,7 @@ export class AIOrchestrator {
         }
       }
       if (invalidProviderOutput) throw new AIOperationRejectedError();
-      throw new AIProvidersUnavailableError();
+      throw new AIProvidersUnavailableError(failureCode);
     } finally {
       requestSignal.dispose();
       const remaining = Math.max(0, (this.inFlightByActor.get(request.actorId) ?? 1) - 1);
