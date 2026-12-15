@@ -82,15 +82,17 @@ try {
   });
   await check('UI-090', 'Project status', async () => {
     const search = main.getByRole('textbox', { name: 'Search projects' });
-    const card = main.locator('.grid-cols-2 > .card').filter({ has: main.getByText(project.code, { exact: true }) });
+    const card = main.locator('.grid-cols-2 > .card').filter({ has: admin.getByText(project.code, { exact: true }) });
+    const saved = await db.project.findUniqueOrThrow({ where: { id: project.id }, select: { status: true } });
+    const excludedStatus = saved.status === 'COMPLETED' ? 'ACTIVE' : 'COMPLETED';
     await search.fill(project.code);
     await card.waitFor();
-    await main.locator('.filter-bar').getByRole('combobox', { name: 'Status', exact: true }).selectOption('COMPLETED');
+    await main.locator('.filter-bar').getByRole('combobox', { name: 'Status', exact: true }).selectOption(excludedStatus);
     await card.waitFor({ state: 'hidden' });
-    await main.locator('.filter-bar').getByRole('combobox', { name: 'Status', exact: true }).selectOption('ACTIVE');
+    await main.locator('.filter-bar').getByRole('combobox', { name: 'Status', exact: true }).selectOption(saved.status);
     await card.waitFor();
     await search.clear();
-    return 'Completed hid the active fixture and Active restored it.';
+    return `${excludedStatus} hid the fixture and the persisted ${saved.status} status restored it.`;
   });
 
   await admin.goto(origin + '/sites');

@@ -22,3 +22,17 @@ The rows record specific defects or missing behavior found by source tracing and
 | F16 | Hosted notifications | An opportunistic outbox failure escaped the unread-count route as HTTP 500. | Failed claims stay eligible for scheduler retry while the route reads the persisted count. | Targeted PostgreSQL HTTP regression |
 
 Open verification items are tracked by journey in the [end-to-end report](END_TO_END_BROWSER_TEST_REPORT.md). The static inventory does not provide a verified initial functional status for every control.
+
+### 15 December closure additions
+
+| Defect or gap | Disposition | Evidence |
+| --- | --- | --- |
+| Background export lacked a browser entry point and reload recovery | Fixed in the application. Hosted browser queued a job and recovered its ID from the URL. Failed and expired job fixtures remain open. | CSV download reconciled to 15 Neon review rows and another account received HTTP 404. |
+| Preventive completion lacked part entry | Fixed and exercised on the exact candidate. | Part name, quantity and unit persisted. Independent verification advanced the baseline. |
+| Operating hours could be submitted while the scoped asset was still loading | Fixed with a UI and mutation guard. | Exact-candidate browser submitted and verified authorized readings. Rejection left official hours unchanged. |
+| Requirement draft save left the previous optimistic-concurrency version in the list | Fixed by invalidating list and linked detail and holding Submit while the edit completes. | Exact-candidate browser saved, submitted and reached approval by an independent Director. The previous candidate returned HTTP 409 immediately after save. |
+| Private scheduled batch returned 503 | Recovered on the regional candidate. | Singapore runtime and repeated authenticated HTTP 200 with unauthorized HTTP 401. Early failures did not retain enough detail to identify the original exception. |
+| Assistant retry reached the provider path and returned 503 | Open for the retried question. | The prior regional attempt recorded AI_PROVIDERS_UNAVAILABLE. A previous reproduction recorded UNSUPPORTED_CAPABILITY. Exact-candidate Groq happy paths and before/after data passed. |
+| Credential revocation and unattended attachment scanning | External release gates. | Credential management access and an approved continuous scanner identity are outstanding. |
+
+The [final acceptance report](../deployment/FINAL_ACCEPTANCE_REPORT.md) records the release decision. The [interaction matrix](FRONTEND_INTERACTION_MATRIX.md) records the open control contexts.

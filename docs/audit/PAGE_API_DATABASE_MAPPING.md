@@ -26,3 +26,16 @@ All protected paths use cookie-backed authentication. The server checks effectiv
 | Imports | `GET /imports/jobs/:id` | Multipart validate and idempotent commit | Import validations, batches, source rows, domain records and audit |
 
 IDs come from scoped reads or links containing a server-issued ID. Equipment status transitions send the snapshot timestamp as the expected version. Versioned workflow writes retain the server's conflict and authorization responses.
+
+### 15 December closure deltas
+
+| UI workflow | Hosted API | Neon evidence and acceptance limits |
+| --- | --- | --- |
+| Reports background mode and reload | POST /report-exports, GET /report-exports/:id and its download action | Persisted queued and completed job. Browser restored via exportId and matched 15 scoped inventory rows. Unauthorized download returned 404. Real failed and expired states remain open. |
+| Operating-hour submit and decisions | POST /equipment/:id/hour-readings and POST /hour-readings/:id/verify | SUBMITTED and REJECTED readings left official hours alone. Independent verification updated the equipment aggregate. |
+| Preventive completion with parts | POST /work-orders/:id/complete and /verify, plus the work-order task endpoints | Task and part rows persisted. Independent verification recalculated the baseline and threshold. |
+| Requirement draft to approval | POST /requirements, PATCH /requirements/:id, POST /requirements/:id/submit and /review | Updated justification and version were persisted. Submission and independent approval succeeded on the exact candidate. |
+| Assistant operational query | POST /ai/operations-assistant | Exact-candidate Groq results cited scoped Neon records. A scoped asset rename was reflected in the next response and interaction. |
+| Project and site display filters | GET /projects and GET /sites for scoped options | Search and site filters exercised. The project status browser assertion is tracked separately in the control matrix. |
+
+See the [candidate and verification boundaries](../deployment/FINAL_ACCEPTANCE_REPORT.md).

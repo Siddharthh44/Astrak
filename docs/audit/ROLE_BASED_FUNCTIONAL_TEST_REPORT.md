@@ -29,3 +29,19 @@ To reproduce, install Chromium with `npx playwright install chromium` from `fron
 | Management | 19 | Latest stage after unread-count fix |
 
 The first stage exposed a notification count HTTP 500 during the Engineer and Management sweeps. Both full sweeps passed on the latest candidate. A final hosted API run authenticated all six roles, checked scoped resource denial and verified CSRF enforcement. Each full sweep that completed reported zero uncaught browser exceptions.
+
+### 15 December exact-candidate role sweep
+
+| Role | Routes checked | Expected denials | Uncaught page exceptions |
+| --- | ---: | ---: | ---: |
+| Administrator | 19 | 0 | 0 |
+| Project Director | 19 | 2 | 0 |
+| Project Manager | 19 | 3 | 0 |
+| Site Supervisor | 19 | 3 | 0 |
+| Maintenance Engineer | 19 | 3 | 0 |
+| Management | 19 | 3 | 0 |
+| Total | 114 | 14 | 0 |
+
+The runner checked the authenticated server role and observed linked and direct route behavior. The Director reached audit and was denied Users and Imports. Manager, Supervisor, Engineer and Management were denied all three administrative routes. The Management Return to Dashboard action was independently clicked successfully. Role sweeps cover route access and navigation. Mutation and control acceptance are logged in the [interaction matrix](FRONTEND_INTERACTION_MATRIX.md).
+
+Run the frontend test:browser script with ASTRAK_BROWSER_ORIGIN set to the exact candidate, ASTRAK_BROWSER_CREDENTIALS pointing to approved local review credentials, and ASTRAK_BROWSER_EVIDENCE to capture sanitized JSON. [Exact candidate](https://astrak-review-dg3ycski4-siddharth-mugadur-s-projects.vercel.app)

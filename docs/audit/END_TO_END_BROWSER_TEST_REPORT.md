@@ -23,3 +23,19 @@ Set `ASTRAK_BROWSER_MUTATIONS=1` and `ASTRAK_BROWSER_ROLES=admin` to reproduce t
 Run `node --env-file=tmp/.env.review --import tsx scripts/test-hosted-review-browser-jobs.ts` from `backend` to replay the staged attachment and import journeys. Set the candidate origin, approved ClamAV executable and signature paths, and browser channel in the environment. The script limits scanning to its own generated attachment.
 
 Run `npm --prefix frontend run test:browser:registry` against the disposable loopback fixture for project/site, independent movement, breakdown reporting and invitation/session revocation.
+
+### 15 December closure replay
+
+The exact candidate passed 114 route checks across six independently signed-in roles. Hosted journeys confirmed requirement and allocation transitions, independent movement receipt, operating-hour correction and meter replacement, preventive and corrective maintenance, scoped registry changes, three export formats, queued export recovery, attachment quarantine and the synthetic CSV import. A live Groq query reflected the Neon fixture before and after an authorized rename. Each stage and remaining verification gap is identified in the [final acceptance report](../deployment/FINAL_ACCEPTANCE_REPORT.md).
+
+The guarded replay scripts are in backend/scripts. From backend, use Node with the tsx import and the approved local review environment and credentials. Set ASTRAK_REVIEW_ORIGIN to the intended staged URL. The candidate writers reject non-review origins and verify the Neon database identity before touching synthetic records.
+
+| Script | Browser evidence |
+| --- | --- |
+| test-hosted-closure-controls.mts | Shared navigation, tabs, reports, analytics and scoped filters |
+| test-hosted-closure-filters.mts | Registry and list filters and the forbidden-route return |
+| test-hosted-closure-export.mts | Background queue, URL recovery, download reconciliation and unrelated-user denial |
+| test-hosted-closure-hosted-fleet.mts | Fleet, requirement and linked allocation browser replay with independent role sessions |
+| test-hosted-closure-maintenance.mts | Submit, verify and reject readings, preventive threshold, checklist, parts, safety hold and independent verification |
+
+The [control matrix](FRONTEND_INTERACTION_MATRIX.md) classifies tested controls individually. Report, notification and scoped Groq recovery used a controlled browser transport failure followed by live responses. Earlier retry of a broader maintenance query returned 503 and remains open in the defect register.

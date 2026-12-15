@@ -89,3 +89,9 @@ The audit targets the `codex/astrak-neon-review` branch and the `astrak_review` 
 ## 4. Remaining External-Service Blockers
 - **AI Operations:** Requires `AI_ENABLED=true`, `primaryProvider`, and a valid provider API key.
 - **Attachments on Vercel:** Requires a persistent object store (e.g. Vercel Blob `BLOB_READ_WRITE_TOKEN`) for serverless file uploads.
+
+### 15 December final acceptance checkpoint
+
+The readiness candidate is dpl_6tvZ7cd1yxnYdpqp8GNhwKQXPzdj, built from d16770d. All six roles passed the same staged deployment with 114 route results, 14 expected denials and zero uncaught page exceptions. Exact-candidate results include genuine Groq before and after a scoped data change, repeated authorized scheduler success, the hosted preventive maintenance journey, and a successful requirement edit-to-approval handoff after fixing stale version refresh.
+
+The application now has 397 tracked control declarations. Release acceptance remains open for the unresolved controls and hosted cases, reliable AI retry, prior Groq key rotation, and continuous attachment scanning. Canonical review traffic stays on the previous deployment. The full release record includes the evidence split by stage, integrity, tests and rollback target. [Final acceptance report](FINAL_ACCEPTANCE_REPORT.md)

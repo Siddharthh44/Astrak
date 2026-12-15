@@ -20,3 +20,19 @@ Successful mutations invalidate the matching query roots. Active views refetch a
 | AI question | History and audit after successful question; the server retrieves live scoped records on each ask | Source plus orchestrator tests |
 
 Invalidation is local to one browser tab. Other tabs refresh when stale and focused or when their polling interval runs. Outbox delivery and file scanning are asynchronous and remain subject to their worker schedules. Bulk scope lookups fetch API pages sequentially and cancel when the last consumer unmounts.
+
+### 15 December closure readbacks
+
+| Write | Observed downstream read | Evidence tier |
+| --- | --- | --- |
+| Equipment rename and category assignment | Independent Engineer read the rename. Review Neon held the selected category. Groq reflected a separate scoped rename on its next answer. | Exact candidate |
+| Requirement draft edit then submit | List refresh exposed the new version before submit. Independent Director approved, and Manager read APPROVED. | Exact candidate |
+| Reading verified at 351 | Equipment and maintenance readback was OVERDUE at the configured 350 threshold, with scoped outbox rows. Rejected reading left 351 as official. | Exact candidate |
+| Preventive order and independent verification | Safety hold blocked availability while in progress. Verification cleared the hold, advanced baseline to 351 and set next threshold 601. | Exact candidate |
+| Independent movement receipt | Movement status was RECEIVED and scoped equipment API reported destination site. | Exact candidate |
+| Corrective order and return to service | Breakdown, corrective work order and equipment safety state agreed, then the authorized return restored availability. | Exact candidate |
+| Queued report export | Reload resumed the owner's job and completed download matched review inventory and byte count. | Exact candidate |
+| Competing allocation and release | Competing approval returned HTTP 409 while the approved reservation remained in place. In the separate full lifecycle the equipment moved through IN_TRANSPORT and IN_USE and became AVAILABLE on release. | Exact candidate |
+| Read a scoped notification | Linked record opened, unread count fell by one and Neon held READ. | Earlier hosted stage |
+
+Dashboard totals after each mutation and the remaining cross-module refresh states are tracked in the [final acceptance report](../deployment/FINAL_ACCEPTANCE_REPORT.md).

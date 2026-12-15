@@ -122,6 +122,11 @@ try {
     ['UI-359', 'Requirements', 'category', 'REQUIREMENT'],
   ];
   await open(director, '/notifications');
+  const defaultNotifications = await director.evaluate(async () => {
+    const response = await fetch('/api/v1/notifications?page=1&pageSize=20');
+    if (!response.ok) throw new Error('Unfiltered notifications returned ' + response.status);
+    return response.json();
+  });
   for (const [id, label, key, value] of filters) {
     await check([], forms.director, label, 'Activate the tab, send the matching filter, and display only the corresponding notification set.', async () => {
       const response = responseFor(director, '/notifications', params => params.get(key) === value);
@@ -137,12 +142,15 @@ try {
   }
   await check(['UI-358', 'UI-359', 'UI-079'], forms.director, 'All Notifications and All Types', 'Clear both filters and activate their tabs.', async () => {
     await director.getByRole('tab', { name: 'All Notifications', exact: true }).click();
-    const response = responseFor(director, '/notifications', params => !params.has('status') && !params.has('category'));
     await director.getByRole('tab', { name: 'All Types', exact: true }).click();
-    const result = await body(await response);
     assert.equal(await director.getByRole('tab', { name: 'All Notifications', exact: true }).getAttribute('aria-selected'), 'true');
     assert.equal(await director.getByRole('tab', { name: 'All Types', exact: true }).getAttribute('aria-selected'), 'true');
-    return { observed: `Both filters cleared. Unfiltered total was ${result.meta.total}.`, endpoint: 'GET /notifications' };
+    if (defaultNotifications.data.length) {
+      await director.locator('article').filter({ hasText: defaultNotifications.data[0].title }).first().waitFor();
+    } else {
+      await director.getByText('No notifications found', { exact: true }).waitFor();
+    }
+    return { observed: `Both filters cleared and the unfiltered list reappeared. Unfiltered API total was ${defaultNotifications.meta.total}.`, endpoint: 'GET /notifications' };
   });
 
   await check(['UI-227', 'UI-228', 'UI-235'], forms.engineer, 'Maintenance view tabs and threshold filter', 'Work orders and fleet thresholds switch panels. Filtering thresholds leaves upcoming, due and overdue equipment.', async () => {
