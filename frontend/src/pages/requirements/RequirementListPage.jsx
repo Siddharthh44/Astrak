@@ -36,8 +36,23 @@ export function RequirementListPage() {
   const sites = useQuery({ queryKey: ['requirements-sites', form.projectId], queryFn: () => apiClient.get('/sites', { params: { pageSize: 100, projectId: form.projectId } }), enabled: !!form.projectId });
   const allSites = useQuery({ queryKey: ['requirements-all-sites'], queryFn: () => apiClient.get('/sites', { params: { pageSize: 100 } }) });
   const rows = useQuery({ queryKey: ['requirements', filters, page], queryFn: () => requirementsApi.list({ page, pageSize: 20, ...Object.fromEntries(Object.entries(filters).filter(([, value]) => value)) }), enabled: hasPermission(PERMISSIONS.REQUIREMENTS_READ) });
-  const refresh = () => qc.invalidateQueries({ queryKey: ['requirements'] });
-  const mutation = (fn, success) => ({ mutationFn: fn, onSuccess: () => { setMessage(success); setEditing(null); setForm(initialForm); }, onError: (error) => { setMessage(errorText(error)); if (error.response?.status === 409) refresh(); } });
+  const refresh = () => Promise.all([
+    qc.invalidateQueries({ queryKey: ['requirements'] }),
+    qc.invalidateQueries({ queryKey: ['requirement-link'] }),
+  ]);
+  const mutation = (fn, success) => ({
+    mutationFn: fn,
+    onSuccess: async () => {
+      await refresh();
+      setMessage(success);
+      setEditing(null);
+      setForm(initialForm);
+    },
+    onError: (error) => {
+      setMessage(errorText(error));
+      if (error.response?.status === 409) return refresh();
+    },
+  });
   const create = useMutation(mutation(() => requirementsApi.create({ ...form, categoryId: form.categoryId || null, specifications: JSON.parse(form.specifications), siteId: form.siteId || null, requiredThrough: form.requiredThrough || null, quantity: Number(form.quantity) }), 'Draft requirement created.'));
   const update = useMutation(mutation(({ row, body }) => requirementsApi.update(row.id, { ...body, expectedVersion: row.version }), 'Draft updated.'));
   const submit = useMutation(mutation((row) => requirementsApi.submit(row.id, row.version), 'Requirement submitted.'));
@@ -91,7 +106,7 @@ export function RequirementListPage() {
         {hasPermission('allocations.request') && ['APPROVED', 'PARTIALLY_FULFILLED'].includes(row.status) &&
           <Link to={`/allocations?requirementId=${encodeURIComponent(row.id)}`}>Create linked allocation</Link>}
         {row.status === 'DRAFT' && row.requestedById === user?.id && hasPermission(PERMISSIONS.REQUIREMENTS_CREATE) && <button disabled={update.isPending} onClick={() => { setEditing(row); setForm({ projectId: row.projectId, siteId: row.siteId || '', categoryId: row.categoryId || '', specifications: JSON.stringify(row.specifications || {}), equipmentType: row.equipmentType, quantity: row.quantity, requiredFrom: row.requiredFrom, requiredThrough: row.requiredThrough || '', priority: row.priority, justification: row.justification }); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>Edit</button>}
-        {row.status === 'DRAFT' && row.requestedById === user?.id && hasPermission(PERMISSIONS.REQUIREMENTS_SUBMIT) && <button disabled={submit.isPending || !Number.isInteger(row.version)} title={!Number.isInteger(row.version) ? 'Server response is missing the required version.' : undefined} onClick={() => submit.mutate(row)}>Submit</button>}
+        {row.status === 'DRAFT' && row.requestedById === user?.id && hasPermission(PERMISSIONS.REQUIREMENTS_SUBMIT) && <button disabled={update.isPending || submit.isPending || !Number.isInteger(row.version)} title={!Number.isInteger(row.version) ? 'Server response is missing the required version.' : undefined} onClick={() => submit.mutate(row)}>Submit</button>}
         {row.status === 'SUBMITTED' && hasPermission(PERMISSIONS.REQUIREMENTS_REVIEW) && <div style={{ display: 'grid', gap: '.35rem', minWidth: '12rem' }}><select aria-label={`Decision for ${row.equipmentType}`} value={review[row.id]?.decision || 'APPROVE'} onChange={e => setField(setReview, row.id, { ...review[row.id], decision: e.target.value })}><option value="APPROVE">Approve</option><option value="PARTIALLY_FULFILL">Partially fulfill</option><option value="REJECT">Reject</option></select><input aria-label={`Review reason for ${row.equipmentType}`} placeholder="Reason" value={review[row.id]?.reason || ''} onChange={e => setField(setReview, row.id, { ...review[row.id], reason: e.target.value })} /><button disabled={decide.isPending || !review[row.id]?.reason?.trim()} onClick={() => decide.mutate({ row, decision: review[row.id].decision || 'APPROVE', reason: review[row.id].reason.trim() })}>Save decision</button></div>}
       </td></tr>)}</tbody></table></div>}
     {candidateId && <section className="card"><h2>Candidate recommendations</h2>{candidates.isPending ? <p>Loading…</p> : candidates.error ? <p role="alert">Recommendations unavailable: {errorText(candidates.error)}</p> : <pre style={{whiteSpace:'pre-wrap'}}>{JSON.stringify(candidates.data?.data?.data,null,2)}</pre>}<p>Recommendations do not approve or reserve equipment.</p></section>}

@@ -120,11 +120,11 @@ try {
  await form.getByRole('combobox',{name:/^Category/}).selectOption(assignment.categoryId);
  const businessDay=new Date(Date.now()+19800000).toISOString().slice(0,10);
  await form.getByLabel('Required from',{exact:true}).fill(businessDay);
- await form.getByLabel('Justification',{exact:true}).fill(run+' synthetic demand');
+ await form.locator('textarea').last().fill(run+' synthetic demand');
  const requirement=await write(manager,'/requirements','POST',()=>form.getByRole('button',{name:'Create draft',exact:true}).click(),201);
  const reqRow=manager.getByRole('row').filter({hasText:run+' demand'});
  await reqRow.getByRole('button',{name:'Edit',exact:true}).click();
- await manager.getByLabel('Justification',{exact:true}).fill(run+' edited demand');
+ await manager.locator('form').filter({has:manager.getByRole('button',{name:'Save draft changes',exact:true})}).locator('textarea').last().fill(run+' edited demand');
  await write(manager,'/requirements/'+requirement.id,'PATCH',()=>manager.getByRole('button',{name:'Save draft changes'}).click());
  assert.ok((await db.requirement.findUniqueOrThrow({where:{id:requirement.id}})).justification.endsWith('edited demand'));
  await write(manager,'/requirements/'+requirement.id+'/submit','POST',()=>reqRow.getByRole('button',{name:'Submit',exact:true}).click());
