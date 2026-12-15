@@ -25,6 +25,11 @@ The audit targets the `codex/astrak-neon-review` branch and the `astrak_review` 
 | Review Neon | 14 integrity checks returned zero violations, including overlapping reservations, locations, baselines and orphans. The strict check covered 56 foreign keys with zero orphan failures. |
 | Hosted baseline | Route sweep completed for Administrator, Director, Project Manager and Site Supervisor. Maintenance Engineer and Management completed the protected route suite after a connectivity retry. |
 | First stage | `12b00e5` reached Ready without assigning the review domain. Browser evidence included the Administrator action flow. The API confirmed all six roles and reconciled three export formats to 13 Neon inventory records. Browser upload, ClamAV scanning, download, and historical import processing also passed. [Staged build](https://astrak-review-ozcg042x8-siddharth-mugadur-s-projects.vercel.app) |
+| Latest staged source | [`8f4f487`](https://github.com/Siddharthh44/Astrak/commit/8f4f487fdef855c752ac8091c6a76c19baab2dfd) |
+| Latest candidate | [Staged review deployment](https://astrak-review-qcyhsz6sx-siddharth-mugadur-s-projects.vercel.app), ready with JSON database readiness. No production URL was assigned. |
+| Latest hosted API | All six sessions, scope and CSRF checks passed. CSV, XLSX and PDF previews/exports reconciled to 13 scoped Neon inventory records. |
+| Latest notification check | Browser opened a delivered requirement notification and persisted the read action. The unread count decreased by one. The scheduler rerun processed one pending synthetic event. |
+| Promotion blockers | Exhaustive per-control and hosted mutation replay remain incomplete. A Groq-backed question returned HTTP 503. An earlier scheduler invocation returned HTTP 503 and the latest scheduler rerun passed. |
 | Canonical review deployment | Existing review deployment continues to serve [astrak-review.vercel.app](https://astrak-review.vercel.app). Promotion requires the outstanding candidate acceptance documented in the journey report. |
 
 
@@ -33,6 +38,32 @@ The audit targets the `codex/astrak-neon-review` branch and the `astrak_review` 
 **Working Baseline Commit:** `df0259f`  
 **Recovery Tag:** `astrak-working-deployment-baseline`  
 **Deployment URL:** `https://astrak-review-cwk05flz5-siddharth-mugadur-s-projects.vercel.app`  
+
+### Page-by-page outcome
+
+| Page | Baseline observation | Audit result |
+| --- | --- | --- |
+| Login | Session bootstrap rotated CSRF on each tab. | Stable per-session token and preserved deep-link query. Same-browser role isolation passed locally and on the first stage. |
+| Accept invitation | Public acceptance form was present. | Local synthetic invitation accepted and its session later revoked from the administrator UI. |
+| Dashboard | Available Now had no matching inventory link. | Dashboard-to-inventory count reconciliation passed. |
+| Equipment | One master page, raw location IDs, and incomplete status controls. | Added filters, pagination, named choices, status actions and scoped links. Local registration, edit and status writes persisted. |
+| Projects | Registry showed live data with limited in-page navigation. | Search, status filters and scoped links added. Local project create and edit passed. |
+| Sites | Table displayed a project UUID. | Named project, search, status filter and equipment link added. Local create and edit passed. |
+| Requirements | Linked allocation control could open for ineligible status. | Names replace UUIDs in the table. Eligible rows link to allocation, and local submission/review passed. |
+| Allocations | A saved draft could be followed by a failed submit and an unclear retry state. | Existing draft surfaced for retry. Local request through release passed and the hosted API workflow reconciled. |
+| Movements | Action-level refresh omitted affected consumers. | Shared refresh covers location consumers. Local independent movement through receipt passed. |
+| Operating hours | Effect-based refresh and UTC-prefilled local timestamp. | Query-backed verified data and a local datetime default. Supervisor-to-Engineer browser verification passed. |
+| Maintenance | Local caches and page-one work-order assumptions. | Shared query keys and paged selectors. Hosted API verified independent maintenance completion. |
+| Breakdowns and repairs | Repair refresh omitted some consumers. | Related work-order, fleet and reporting queries invalidate. Local browser reported a breakdown, verified the linked corrective order independently and returned equipment to service. |
+| Reports | Project/site filters required raw IDs. | Named filters and job states. Browser CSV and hosted API CSV, XLSX and PDF were exercised. |
+| Analytics | Project links did not carry scope. | Project links prefill the selected scope and source writes invalidate analytics. Browser route and API checks ran. |
+| AI assistant | Live prompts depended on provider availability. | Scoped inventory answers reflected an authorized rename. A separate Groq-backed prompt returned HTTP 503. |
+| User administration | Scope editing required pasted UUIDs. | Named project and site choices and a user selector. Invitation, login and suspension replayed locally. |
+| Audit | Existing scoped read route. | Route checked by role and audit queries now invalidate after domain writes. |
+| Notifications | Generic resource links and intermittent unread count errors on hosting. | Record-specific links and worker-failure isolation with focused PostgreSQL coverage. A hosted browser read updated the unread count. The latest scheduler rerun processed a pending synthetic event. |
+| Profile | Full-session reload hid save feedback. | A successful edit updates the visible identity. Browser two-tab reload check passed. |
+| Attachments | Upload required the owner's UUID. | Scoped owner selection, quarantine verification, ClamAV scan and byte-for-byte browser download on stage. |
+| Imports | Editing the selected file could leave stale job context. | Separate validation and job state. A staged import completed and appeared in the project registry. |
 
 ## 1. Phase 0 — Baseline Preservation
 - Verified clean `main` branch synced with `origin/main` at `df0259f`.
