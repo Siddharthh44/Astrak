@@ -33,6 +33,7 @@ export const equipmentApi = {
         siteId: params.siteId,
         categoryId: params.categoryId,
         availableToday: params.availableToday,
+        deployedToday: params.deployedToday,
         sort: params.sort,
         order: params.order,
       },

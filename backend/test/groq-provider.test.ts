@@ -43,6 +43,19 @@ describe('Groq provider adapter', () => {
     await expect(provider.complete(request, new AbortController().signal)).rejects.toMatchObject<Partial<AIProviderError>>({ code: 'RATE_LIMITED', retryable: true, retryAfterMs: 2000 });
   });
 
+  it('distinguishes invalid tool arguments from unrelated provider HTTP 400 responses', async () => {
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: {
+        type: 'invalid_request_error', code: 'tool_use_failed',
+        message: 'maintenance.search parameters have an invalid UUID',
+        failed_generation: '{"projectId":"Synthetic Test Project"}',
+      } }), { status: 400 }))
+      .mockResolvedValueOnce(new Response('{"error":{"code":"invalid_value"}}', { status: 400 })));
+    const provider = new GroqProvider({ apiKey: 'test-key', model: 'openai/gpt-oss-20b' });
+    await expect(provider.complete(request, new AbortController().signal)).rejects.toMatchObject({ code: 'TOOL_VALIDATION_FAILED', retryable: false });
+    await expect(provider.complete(request, new AbortController().signal)).rejects.toMatchObject({ code: 'INVALID_REQUEST', retryable: false });
+  });
+
   it('parses only the expected final envelope and rejects malformed JSON', async () => {
     const provider = new GroqProvider({ apiKey: 'test-key', model: 'openai/gpt-oss-20b' });
     const response = (content: string) => new Response(JSON.stringify({ choices: [{ message: { content } }], usage: { prompt_tokens: 5, completion_tokens: 7 } }), { status: 200 });

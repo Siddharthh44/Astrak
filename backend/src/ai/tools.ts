@@ -18,7 +18,7 @@ const equipmentIdInput = z.object({ equipmentId: uuid }).strict();
 const availabilityInput = z.object({ equipmentId: uuid, from: day, through: day }).strict().refine((input) => input.from <= input.through);
 const requirementCandidatesInput = z.object({ requirementId: uuid, candidateLimit: z.number().int().min(1).max(20).default(10) }).strict();
 const workOrderInput = z.object({ workOrderId: uuid }).strict();
-const maintenanceSearchInput = z.object({ status: z.enum(['UPCOMING','DUE','OVERDUE']).optional(), projectId: uuid.optional(), siteId: uuid.optional(), limit: z.number().int().min(1).max(25).default(20) }).strict();
+const maintenanceSearchInput = z.object({ status: z.enum(['UPCOMING','DUE','OVERDUE']).optional(), projectId: uuid.optional(), projectName: z.string().trim().min(1).max(200).optional(), siteId: uuid.optional(), limit: z.number().int().min(1).max(25).default(20) }).strict();
 const record = (type: string, id: string | null, facts: ScopedRecord['facts']): ScopedRecord => ({ type, id, facts });
 const stopIfAborted = (signal: AbortSignal) => { if (signal.aborted) throw signal.reason ?? new Error('AI tool request cancelled.'); };
 
@@ -67,14 +67,27 @@ export function createAITools({ repository, db, workOrders }: AIToolDependencies
   const base = (tool: Omit<AITool, 'readOnly' | 'maxResultBytes' | 'timeoutMs'>): AITool => ({ ...tool, readOnly: true, maxResultBytes: 24_000, timeoutMs: 10_000 });
   const tools: AITool[] = [
     base({
-      name: 'maintenance.search', description: 'Find equipment in the authenticated user’s authorized scope by its deterministic preventive maintenance state, calculated from verified operating hours and the active schedule.',
-      inputSchema: maintenanceSearchInput, providerSchema: providerSchema([], { status: { type: 'string', enum: ['UPCOMING','DUE','OVERDUE'] }, projectId: idProperty, siteId: idProperty, limit: { type: 'integer', minimum: 1, maximum: 25 } }),
+      name: 'maintenance.search', description: 'Find equipment in the authenticated user’s authorized scope by preventive maintenance state. Use projectName for an exact project name or code from the question. Use projectId only for a UUID already supplied in context.',
+      inputSchema: maintenanceSearchInput, providerSchema: providerSchema([], { status: { type: 'string', enum: ['UPCOMING','DUE','OVERDUE'] }, projectId: idProperty, projectName: { type: 'string', minLength: 1, maxLength: 200, description: 'Exact project name or code, never a guessed ID.' }, siteId: idProperty, limit: { type: 'integer', minimum: 1, maximum: 25 } }),
       requiredPermissions: ['equipment.read', 'maintenance.read'], allowedTasks: ['operations-assistant', 'management-summary'],
       async execute(input, actorId, signal, context) {
         const args = maintenanceSearchInput.parse(input); const actor = await currentActor(actorId, ['ai.use','equipment.read','maintenance.read']);
         if (args.projectId && typeof context.projectId === 'string' && context.projectId !== args.projectId) throw notFound();
         if (args.siteId && typeof context.siteId === 'string' && context.siteId !== args.siteId) throw notFound();
-        const projectId = typeof context.projectId === 'string' ? context.projectId : args.projectId;
+        let projectId = typeof context.projectId === 'string' ? context.projectId : args.projectId;
+        if (args.projectName) {
+          const projectName = args.projectName.toLowerCase();
+          const projects = await db.project.findMany({
+            where: {
+              ...(actor.role === 'ADMINISTRATOR' ? {} : { id: { in: actor.projectIds } }),
+              ...(projectId ? { AND: { id: projectId } } : {}),
+              OR: [{ name: { equals: projectName, mode: 'insensitive' } }, { code: { equals: projectName, mode: 'insensitive' } }],
+            },
+            select: { id: true }, take: 2,
+          });
+          if (projects.length !== 1) return [];
+          projectId = projects[0]!.id;
+        }
         const siteId = typeof context.siteId === 'string' ? context.siteId : args.siteId;
         await assertFiltersInScope(actor, projectId, siteId); stopIfAborted(signal);
         const global = actor.role === 'ADMINISTRATOR' || actor.role === 'PROJECT_DIRECTOR';
@@ -92,21 +105,43 @@ export function createAITools({ repository, db, workOrders }: AIToolDependencies
           ...(requestedSites.length ? { currentSiteId: { in: allowedSites } } : {}),
           ...(projectId ? { currentProjectId: projectId } : {}),
           ...(siteId ? { currentSiteId: siteId } : {}),
-          latestVerifiedHours: { not: null }, lastMaintenanceHours: { not: null },
+          currentStatus: { not: 'DECOMMISSIONED' as const }, latestVerifiedHours: { not: null }, lastMaintenanceHours: { not: null },
         };
-        const equipment = await db.equipment.findMany({ where, select: { id: true, equipmentCode: true, name: true, currentProjectId: true, currentSiteId: true, currentStatus: true, latestVerifiedHours: true, lastMaintenanceHours: true, maintenanceIntervalHours: true }, orderBy: { equipmentCode: 'asc' }, take: 250 });
-        const schedules = await resolveMaintenanceSchedules(db, equipment);
+        const status = context.maintenanceStatus ?? args.status;
         const results: ScopedRecord[] = [];
-        for (const item of equipment) {
+        const counts = new Map<string, number>();
+        let totalMatches = 0;
+        let cursor: string | undefined;
+        while (true) {
           stopIfAborted(signal);
-          const schedule = schedules.get(item.id)!;
-          const summary = calculateMaintenanceSummary({ id: item.id, currentProjectId: item.currentProjectId, currentSiteId: item.currentSiteId, latestVerifiedHours: Number(item.latestVerifiedHours), lastMaintenanceHours: Number(item.lastMaintenanceHours), maintenanceIntervalHours: schedule.intervalHours, upcomingAtOrBelowHours: schedule.upcomingAtOrBelowHours });
-          if (!['UPCOMING','DUE','OVERDUE'].includes(summary.alertLevel ?? '') || (args.status && summary.alertLevel !== args.status)) continue;
-          matchesContext({ currentProjectId: item.currentProjectId, currentSiteId: item.currentSiteId }, context);
-          results.push(record('EQUIPMENT', item.id, { equipmentCode: item.equipmentCode, name: item.name, projectId: item.currentProjectId, siteId: item.currentSiteId, equipmentStatus: item.currentStatus, maintenanceStatus: summary.alertLevel, currentVerifiedHours: summary.currentVerifiedHours, nextServiceThreshold: summary.nextThreshold, hoursUntilNextService: summary.hoursUntilNextMaintenance, hoursOverdue: summary.alertLevel === 'OVERDUE' ? Math.abs(summary.hoursUntilNextMaintenance ?? 0) : 0 }));
-          if (results.length >= args.limit) break;
+          const equipment = await db.equipment.findMany({
+            where: { AND: [where, ...(cursor ? [{ equipmentCode: { gt: cursor } }] : [])] },
+            select: { id: true, equipmentCode: true, name: true, currentProjectId: true, currentSiteId: true, currentStatus: true, latestVerifiedHours: true, lastMaintenanceHours: true, maintenanceIntervalHours: true },
+            orderBy: { equipmentCode: 'asc' }, take: 100,
+          });
+          if (!equipment.length) break;
+          cursor = equipment.at(-1)!.equipmentCode;
+          const schedules = await resolveMaintenanceSchedules(db, equipment);
+          for (const item of equipment) {
+            stopIfAborted(signal);
+            const schedule = schedules.get(item.id)!;
+            const summary = calculateMaintenanceSummary({ id: item.id, currentProjectId: item.currentProjectId, currentSiteId: item.currentSiteId, latestVerifiedHours: Number(item.latestVerifiedHours), lastMaintenanceHours: Number(item.lastMaintenanceHours), maintenanceIntervalHours: schedule.intervalHours, upcomingAtOrBelowHours: schedule.upcomingAtOrBelowHours });
+            if (!['UPCOMING','DUE','OVERDUE'].includes(summary.alertLevel ?? '') || (status && summary.alertLevel !== status)) continue;
+            totalMatches += 1;
+            if (item.currentProjectId) counts.set(item.currentProjectId, (counts.get(item.currentProjectId) ?? 0) + 1);
+            if (results.length < Math.min(args.limit, 12)) results.push(record('EQUIPMENT', item.id, {
+              equipmentCode: item.equipmentCode, name: item.name, projectId: item.currentProjectId, siteId: item.currentSiteId,
+              maintenanceStatus: summary.alertLevel, currentVerifiedHours: summary.currentVerifiedHours, nextServiceThreshold: summary.nextThreshold,
+              hoursUntilNextService: summary.hoursUntilNextMaintenance,
+            }));
+          }
+          if (equipment.length < 100) break;
         }
-        return results;
+        const highest = [...counts.values()].reduce((max, count) => Math.max(max, count), 0);
+        const leadingIds = [...counts.entries()].filter(([, count]) => count === highest).map(([id]) => id);
+        const leaders = leadingIds.length ? await db.project.findMany({ where: { id: { in: leadingIds } }, select: { name: true }, orderBy: { name: 'asc' }, take: 10 }) : [];
+        return [record('MAINTENANCE_TOTALS', null, { status: typeof status === 'string' ? status : 'ALL_ALERTS', totalMatches, listedMatches: results.length,
+          highestProjectCount: highest, highestProjectNames: leaders.map(({ name }) => name).join(', '), highestProjectTieCount: leadingIds.length }), ...results];
       },
     }),
     base({
@@ -251,6 +286,26 @@ export function createAITools({ repository, db, workOrders }: AIToolDependencies
           if (eligible.length - 1 >= args.candidateLimit) break;
         }
         stopIfAborted(signal); return eligible;
+      },
+    }),
+    base({
+      name: 'maintenance.verification-queue', description: 'Read work orders awaiting independent verification in the authorized scope.',
+      inputSchema: z.object({}).strict(), providerSchema: providerSchema([], {}),
+      requiredPermissions: ['maintenance.read'], allowedTasks: ['operations-assistant'],
+      async execute(_input, actorId, signal, context) {
+        if (!workOrders) return [];
+        const actor = await currentActor(actorId, ['ai.use', 'maintenance.read']);
+        const projectId = typeof context.projectId === 'string' ? context.projectId : undefined;
+        const siteId = typeof context.siteId === 'string' ? context.siteId : undefined;
+        await assertFiltersInScope(actor, projectId, siteId);
+        stopIfAborted(signal);
+        const result = await workOrders.list(actor, 1, 12, { projectId, siteId, status: 'AWAITING_VERIFICATION' }, 'createdAt', 'desc');
+        return [
+          record('WORK_ORDER_TOTALS', null, { totalMatches: result.total, listedMatches: result.rows.length }),
+          ...result.rows.map((row) => record('WORK_ORDER', row.id, {
+            equipmentId: row.equipmentId, status: row.status, type: row.type, projectId: row.projectId, siteId: row.siteId,
+          })),
+        ];
       },
     }),
     base({

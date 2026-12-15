@@ -420,6 +420,8 @@ The original UI IDs remain stable. UI-392 through UI-397 cover the added backgro
 | UI-396 | /maintenance | [pages/maintenance/MaintenanceListPage.jsx:902](../../frontend/src/pages/maintenance/MaintenanceListPage.jsx#L902) | button | Remove part | Native control on the new form | NOT_TESTED | No individual execution evidence for this declaration and eligible fixture. |
 | UI-397 | /maintenance | [pages/maintenance/MaintenanceListPage.jsx:907](../../frontend/src/pages/maintenance/MaintenanceListPage.jsx#L907) | button | Add part | Native control on the new form | PASS_BROWSER | [Execution details](#executed-and-partially-executed-controls) |
 
+| UI-398 | /equipment | [pages/equipment/EquipmentListPage.jsx:248](../../frontend/src/pages/equipment/EquipmentListPage.jsx#L248) | button | Clear currently deployed filter | Removes deployment view filter | NOT_TESTED | Added by dashboard reconciliation. |
+
 ## Executed and partially executed controls
 
 Every ID below points to the actual fixture, role, environment, and outcome used to classify it. The staged origin and reproduction commands are listed in the [final acceptance report](../deployment/FINAL_ACCEPTANCE_REPORT.md).

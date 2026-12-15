@@ -75,8 +75,14 @@ export function createAIRouter(repository: AstrakRepository, db: PrismaClient, w
 
   router.post('/ai/operations-assistant', auth, requirePermission('ai.use'), requireCsrf, aiLimiter, validate('body', assistantRequest), async (req, res) => {
     const input = res.locals.validated.body as z.infer<typeof assistantRequest>;
-    const context = { projectId: input.projectId, siteId: input.siteId };
-    return executeAI(service, 'operations-assistant', input.question, context, allowedToolsByTask['operations-assistant'], req, res);
+    const question = input.question;
+    const verificationQueue = /\bwork orders?\b/i.test(question) && /\bverif\w*/i.test(question);
+    const maintenanceStatus = /\boverdue\b/i.test(question) && /\b(maintenance|service|assets)\b/i.test(question) ? 'OVERDUE'
+      : /\b(approaching|upcoming)\b/i.test(question) && /\b(maintenance|service)\b/i.test(question) ? 'UPCOMING' : undefined;
+    const context = { projectId: input.projectId, siteId: input.siteId, maintenanceStatus };
+    const tools = verificationQueue ? ['maintenance.verification-queue']
+      : maintenanceStatus ? ['maintenance.search'] : allowedToolsByTask['operations-assistant'];
+    return executeAI(service, 'operations-assistant', question, context, tools, req, res);
   });
   router.get('/equipment/:equipmentId/ai-insights', auth, requirePermission('ai.use'), requirePermission('equipment.read'), aiLimiter, validate('params', equipmentParams), async (req, res) => {
     const { equipmentId } = res.locals.validated.params as z.infer<typeof equipmentParams>;

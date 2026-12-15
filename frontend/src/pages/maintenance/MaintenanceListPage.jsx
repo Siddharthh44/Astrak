@@ -51,11 +51,13 @@ export function MaintenanceListPage() {
 
   // Active view tab
   const [activeTab, setActiveTab] = useState(() => params.get('tab') === 'cycles' ? 'cycles' : 'orders');
-  const [onlyAlerts, setOnlyAlerts] = useState(() => params.get('alerts') === 'all');
+  const [alertFilter, setAlertFilter] = useState(() => params.get('alerts'));
+  const onlyAlerts = ['all', 'critical'].includes(alertFilter);
   const cycleEquipment = equipmentList.filter(eq => {
     if (requestedEquipmentId && eq.id !== requestedEquipmentId) return false;
     const value = eq.id === selectedEquipmentId && liveMaintenanceSummary ? liveMaintenanceSummary : eq.maintenanceSummary;
-    return !onlyAlerts || ['UPCOMING', 'DUE', 'OVERDUE'].includes(getMaintenanceDisplay(value).alertLevel);
+    const levels = alertFilter === 'critical' ? ['DUE', 'OVERDUE'] : ['UPCOMING', 'DUE', 'OVERDUE'];
+    return !onlyAlerts || levels.includes(getMaintenanceDisplay(value).alertLevel);
   });
 
   // Modals & form state
@@ -539,7 +541,9 @@ export function MaintenanceListPage() {
       {/* Tab 2: Fleet 250h Threshold Status Table */}
       {activeTab === 'cycles' && (
         <div className="table-container">
-          <label><input type="checkbox" checked={onlyAlerts} onChange={event => setOnlyAlerts(event.target.checked)} /> Show upcoming, due, or overdue maintenance</label>
+          <label><input type="checkbox" checked={onlyAlerts} onChange={event => setAlertFilter(event.target.checked ? 'all' : null)} />
+            {alertFilter === 'critical' ? ' Show due or overdue maintenance' : ' Show upcoming, due, or overdue maintenance'}
+          </label>
           <table className="data-table">
             <thead>
               <tr>

@@ -41,8 +41,7 @@ export function AIAssistantPage() {
   });
 
   const ask = useMutation({
-    mutationFn: async () => {
-      const prompt = question.trim();
+    mutationFn: async (prompt) => {
       const result = await apiClient.post('/ai/operations-assistant', { question: prompt });
       return { prompt, answer: result.data?.data };
     },
@@ -140,7 +139,8 @@ export function AIAssistantPage() {
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            ask.mutate();
+            const prompt = question.trim();
+            if (prompt && !ask.isPending) ask.mutate(prompt);
           }}
           style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}
         >
@@ -186,7 +186,7 @@ export function AIAssistantPage() {
             </div>
           </div>
         ))}
-        {ask.error && <button type="button" className="btn btn-secondary btn-sm" onClick={() => ask.mutate()}><RefreshCw size={14} /> Retry</button>}
+        {ask.error && <button type="button" className="btn btn-secondary btn-sm" onClick={() => ask.mutate(ask.variables)}><RefreshCw size={14} /> Retry</button>}
       </section>
 
       <section>

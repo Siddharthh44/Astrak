@@ -150,6 +150,7 @@ export type EquipmentDto = {
 
 export type EquipmentListFilters = {
   availableToday?: boolean;
+  deployedToday?: boolean;
   q?: string;
   status?: string;
   type?: string;

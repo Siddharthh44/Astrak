@@ -21,6 +21,7 @@ export function EquipmentListPage() {
   const [params, setParams] = useSearchParams();
   const selectedStatus = Object.hasOwn(EQUIPMENT_STATUS_LABELS, params.get('status')) ? params.get('status') : '';
   const availableToday = params.get('availability') === 'today';
+  const deployedToday = params.get('deployment') === 'today';
   const [projectId, setProjectId] = useState(params.get('projectId') || '');
   const [siteId, setSiteId] = useState(params.get('siteId') || '');
   const [categoryId, setCategoryId] = useState('');
@@ -49,11 +50,12 @@ export function EquipmentListPage() {
     return () => clearTimeout(timer);
   }, [searchTerm]);
   const { data, isFetching: loading, error: queryError, refetch: fetchEquipment } = useQuery({
-    queryKey: ['equipment', 'list', debouncedSearch, selectedStatus, availableToday, projectId, siteId, categoryId, sort, order, page],
+    queryKey: ['equipment', 'list', debouncedSearch, selectedStatus, availableToday, deployedToday, projectId, siteId, categoryId, sort, order, page],
     queryFn: () => equipmentApi.getEquipmentList({
       q: debouncedSearch || undefined,
       status: selectedStatus || undefined,
       availableToday: availableToday ? 'true' : undefined,
+      deployedToday: deployedToday ? 'true' : undefined,
       projectId: projectId || undefined,
       siteId: projectId && siteId ? siteId : undefined,
       categoryId: categoryId || undefined,
@@ -238,6 +240,12 @@ export function EquipmentListPage() {
           <label>Order <select value={order} onChange={e => { setOrder(e.target.value); setPage(1); }}>
             <option value="asc">Ascending</option><option value="desc">Descending</option>
           </select></label>
+          {deployedToday && <button type="button" onClick={() => {
+            const next = new URLSearchParams(params);
+            next.delete('deployment');
+            setParams(next);
+            setPage(1);
+          }}>Clear currently deployed filter</button>}
           <label><input type="checkbox" checked={availableToday} onChange={e => {
             const next = new URLSearchParams(params);
             if (e.target.checked) next.set('availability', 'today');

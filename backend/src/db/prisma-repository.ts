@@ -229,6 +229,18 @@ export class PrismaAstrakRepository implements AstrakRepository {
         workOrders: { none: currentSafetyHold },
       });
     }
+    if (filters.deployedToday) {
+      const date = new Date(`${businessDate()}T00:00:00.000Z`);
+      const reservations = await this.db.allocation.findMany({
+        where: { AND: [currentReservation(date), { plannedDeploymentDate: { lte: date }, status: { in: ['DEPLOYED', 'RELEASE_REQUESTED'] } }] },
+        select: { equipmentId: true }, distinct: ['equipmentId'],
+      });
+      AND.push({
+        currentStatus: { notIn: ['UNDER_INSPECTION', 'UNDER_REPAIR', 'UNDER_PREVENTIVE_MAINTENANCE'] },
+        OR: [{ currentStatus: 'IN_USE' }, { id: { in: reservations.map(row => row.equipmentId) } }],
+        workOrders: { none: currentSafetyHold },
+      });
+    }
     // Note: availableFrom/availableThrough date filtering for availability requires complex
     // join logic and is handled by the dedicated availability endpoint
     const where: Prisma.EquipmentWhereInput = { AND };

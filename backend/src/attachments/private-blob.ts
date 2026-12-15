@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { del, get, put } from '@vercel/blob';
 import { ApiError } from '../http/errors.js';
-import type { QuarantineStorage } from './storage.js';
+import { ATTACHMENT_MAX_BYTES, type QuarantineStorage } from './storage.js';
 import type { ReportExportStorage } from '../reports/storage.js';
 
 function privateObjects(prefix: 'attachments' | 'reports', token: string) {
@@ -14,16 +14,34 @@ function privateObjects(prefix: 'attachments' | 'reports', token: string) {
     async put(key: string, content: Buffer | Readable) {
       await put(path(key), content, { token, access: 'private', addRandomSuffix: false, contentType: 'application/octet-stream', multipart: !Buffer.isBuffer(content) || content.length > 4 * 1024 * 1024 });
     },
-    async get(key: string) {
-      const result = await get(path(key), { token, access: 'private', useCache: false });
+    async get(key: string, abortSignal?: AbortSignal) {
+      const result = await get(path(key), { token, access: 'private', useCache: false, abortSignal });
       if (!result || result.statusCode !== 200) throw new Error('Private object is unavailable.');
+      if (prefix === 'attachments') {
+        const reader = result.stream.getReader();
+        const chunks: Uint8Array[] = [];
+        let bytes = 0;
+        try {
+          while (true) {
+            abortSignal?.throwIfAborted();
+            const { done, value } = await reader.read();
+            if (done) return Buffer.concat(chunks, bytes);
+            bytes += value.length;
+            if (bytes > ATTACHMENT_MAX_BYTES) throw new Error('Private attachment exceeds its byte limit.');
+            chunks.push(value);
+          }
+        } finally {
+          await reader.cancel().catch(() => {});
+          reader.releaseLock();
+        }
+      }
       return Buffer.from(await new Response(result.stream).arrayBuffer());
     },
     async remove(key: string) { await del(path(key), { token }); },
   };
 }
 
-export function privateAttachmentStorage(token: string): QuarantineStorage {
+export function privateAttachmentStorage(token: string): QuarantineStorage & { get(key: string, signal?: AbortSignal): Promise<Buffer> } {
   const objects = privateObjects('attachments', token);
   return {
     async put(content) {

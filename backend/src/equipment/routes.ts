@@ -16,7 +16,7 @@ export function createEquipmentRouter(repository: AstrakRepository) {
 
   router.get('/equipment', auth, requirePermission('equipment.read'), validate('query', equipmentListQuerySchema), async (req, res) => {
     const query = res.locals.validated.query as {
-      page: number; pageSize: number; q?: string; status?: string; projectId?: string; siteId?: string; availableToday?: boolean; sort: string; order: 'asc' | 'desc';
+      page: number; pageSize: number; q?: string; status?: string; projectId?: string; siteId?: string; availableToday?: boolean; deployedToday?: boolean; sort: string; order: 'asc' | 'desc';
     };
     if (query.siteId && !query.projectId) {
       throw badRequest([{ field: 'projectId', code: 'REQUIRED_FOR_SITE', message: 'projectId is required when siteId is supplied.' }]);
