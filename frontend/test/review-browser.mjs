@@ -97,12 +97,14 @@ async function adminFlows(page, context) {
   assert.equal((await (await fleetResponse).json()).meta.total, Number(dashboard.replaceAll(',', '')));
   assert.ok(await page.getByRole('checkbox', { name: 'Available today' }).isChecked());
   tests.push('Dashboard Available Now and filtered equipment total agree');
+  const allFleetResponse = page.waitForResponse(r => r.url().includes('/api/v1/equipment?') && !new URL(r.url()).searchParams.has('availableToday'));
   await page.getByRole('checkbox', { name: 'Available today' }).uncheck();
+  const allFleet = (await (await allFleetResponse).json()).meta;
   const list = page.getByRole('navigation', { name: 'Equipment pages' });
   const next = list.getByRole('button', { name: 'Next' });
   await next.waitFor();
   await list.getByText(/Page 1 of/).waitFor();
-  if (await next.isEnabled()) {
+  if (allFleet.totalPages > 1) {
     await next.click();
     await list.getByText(/Page 2 of/).waitFor();
     await list.getByRole('button', { name: 'Previous' }).click();
@@ -122,14 +124,24 @@ async function adminFlows(page, context) {
 
   await page.goto(url('/reports'));
   await page.getByRole('heading', { name: 'Operational Reports & Export' }).waitFor();
+  const projectFilter = page.getByRole('combobox', { name: /^Project/ });
+  const projectOption = projectFilter.locator('option[value]:not([value=""])').first();
+  await projectOption.waitFor({ state: 'attached' });
+  const projectId = await projectOption.getAttribute('value');
+  await projectFilter.selectOption(projectId);
+  const previewResponse = page.waitForResponse(r => {
+    const target = new URL(r.url());
+    return target.pathname === '/api/v1/reports' && target.searchParams.get('projectId') === projectId;
+  });
   await page.getByRole('button', { name: 'Apply Filters' }).click();
+  assert.equal((await previewResponse).status(), 200);
   const exportButton = page.getByRole('button', { name: /Export/ }).first();
   const downloadPromise = page.waitForEvent('download', { timeout: 45_000 });
   await exportButton.click();
   const file = await downloadPromise;
   assert.match(file.suggestedFilename(), /\.csv$/);
   assert.equal(await file.failure(), null);
-  tests.push('Report CSV browser download');
+  tests.push('Project-filtered report preview and CSV browser download');
 
   await page.goto(url('/profile'));
   const name = page.getByRole('textbox', { name: 'Full name' });

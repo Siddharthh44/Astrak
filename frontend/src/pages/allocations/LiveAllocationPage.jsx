@@ -20,7 +20,36 @@ export function LiveAllocationPage() {
   const equipment=useQuery({queryKey:['allocation-equipment'],queryFn:()=>apiClient.get('/equipment',{params:{pageSize:100}})});
   const allSites=useQuery({queryKey:['allocation-all-sites'],queryFn:()=>apiClient.get('/sites',{params:{pageSize:100}})});
   const refresh=()=>{qc.invalidateQueries({queryKey:['allocations']});qc.invalidateQueries({queryKey:['dashboard']})};
-  const send=useMutation({mutationFn:async()=>{let r=await apiClient.post('/allocations',{...form,requirementId:requirementId||null,siteId:form.siteId||null,expectedReleaseDate:form.expectedReleaseDate||null,responsibleUserIds:[user.id]});try{return await apiClient.post(`/allocations/${r.data.data.id}/submit`,{expectedVersion:r.data.data.version})}catch(error){error.message=`Draft ${r.data.data.id} was created but submission failed. Refresh and submit the existing draft. ${error.response?.data?.error?.message||''}`;throw error}},onSuccess:()=>{setMessage('Request submitted.');refresh()},onError:e=>{setMessage(e.response?.status===409?'Allocation changed or conflicts with current availability. Refresh and review before retrying.':e.message?.startsWith('Draft ')?e.message:e.response?.data?.error?.message||e.message);refresh()}});
+  const send = useMutation({
+    mutationFn: async () => {
+      const response = await apiClient.post('/allocations', {
+        ...form,
+        requirementId: requirementId || null,
+        siteId: form.siteId || null,
+        expectedReleaseDate: form.expectedReleaseDate || null,
+        responsibleUserIds: [user.id],
+      });
+      const draft = response.data.data;
+      try {
+        await apiClient.post(`/allocations/${draft.id}/submit`, { expectedVersion: draft.version });
+        return { submitted: true };
+      } catch (error) {
+        return { submitted: false, draft, error };
+      }
+    },
+    onSuccess: ({ submitted, draft, error }) => {
+      setForm(current => ({ ...current, equipmentId: '', plannedDeploymentDate: '', expectedReleaseDate: '', reason: '' }));
+      if (submitted) {
+        setMessage('Request submitted.');
+      } else {
+        setFilters(current => ({ ...current, status: 'DRAFT', q: draft.reason, projectId: draft.projectId, siteId: '', equipmentId: '' }));
+        setSearchText(draft.reason);
+        setPage(1);
+        setMessage(`Draft saved. Use Submit draft to retry submission. ${error.response?.data?.error?.message || ''}`.trim());
+      }
+    },
+    onError: error => setMessage(error.response?.data?.error?.message || 'The allocation request could not be saved.'),
+  });
   const decide=useMutation({mutationFn:({row,decision})=>apiClient.post(`/allocations/${row.id}/review`,{decision,reason:reasons[row.id].trim(),expectedVersion:row.version}),onSuccess:()=>{setMessage('Decision saved.')},onError:e=>{setMessage(e.response?.status===409?'Allocation changed or conflicts with current availability. Refresh and review before retrying.':e.message?.startsWith('Draft ')?e.message:e.response?.data?.error?.message||e.message);refresh()}});
   const submitDraft=useMutation({mutationFn:row=>apiClient.post(`/allocations/${row.id}/submit`,{expectedVersion:row.version}),onSuccess:()=>{setMessage('Draft submitted.')},onError:e=>{setMessage(e.response?.status===409?'Allocation changed or conflicts with current availability. Refresh and review before retrying.':e.message?.startsWith('Draft ')?e.message:e.response?.data?.error?.message||e.message);refresh()}});
   const editDraft=useMutation({mutationFn:row=>apiClient.patch(`/allocations/${row.id}/draft`,{reason:reasons[row.id].trim()}),onSuccess:()=>{setMessage('Draft updated.')},onError:e=>{setMessage(e.response?.status===409?'Allocation changed or conflicts with current availability. Refresh and review before retrying.':e.message?.startsWith('Draft ')?e.message:e.response?.data?.error?.message||e.message);refresh()}});
@@ -47,7 +76,7 @@ export function LiveAllocationPage() {
       {row.status==='DISPATCHED'&&hasPermission('allocations.deploy')&&<><select aria-label="Deployment site" value={siteChoices[row.id]||row.siteId||''} onChange={e=>setSiteChoices({...siteChoices,[row.id]:e.target.value})}><option value="">Select site</option>{list(allSites).filter(s=>s.projectId===row.projectId).map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select><button disabled={act.isPending||!(siteChoices[row.id]||row.siteId)} onClick={()=>act.mutate({row,action:'deploy'})}>Deploy</button></>}
       {row.status==='DEPLOYED'&&hasPermission('allocations.release')&&<button disabled={act.isPending||!reasons[row.id]?.trim()} onClick={()=>act.mutate({row,action:'request-release'})}>Request release</button>}
       {row.status==='RELEASE_REQUESTED'&&hasPermission('allocations.release')&&<button disabled={act.isPending||!reasons[row.id]?.trim()} onClick={()=>act.mutate({row,action:'release'})}>Release to pool</button>}
-      {['DRAFT','SUBMITTED','UNDER_REVIEW','APPROVED','SCHEDULED','DISPATCHED'].includes(row.status)&&row.requestedById===user.id&&hasPermission('allocations.request')&&<button disabled={act.isPending||!reasons[row.id]?.trim()} onClick={()=>act.mutate({row,action:'cancel'})}>Cancel</button>}
+      {['DRAFT','SUBMITTED','UNDER_REVIEW','APPROVED','SCHEDULED'].includes(row.status)&&row.requestedById===user.id&&hasPermission('allocations.request')&&<button disabled={act.isPending||!reasons[row.id]?.trim()} onClick={()=>act.mutate({row,action:'cancel'})}>Cancel</button>}
     </div>)}
     <div><button disabled={page<=1} onClick={()=>setPage(page-1)}>Previous</button> Page {page} of {Math.max(rows.data?.data?.meta?.totalPages||0,1)} <button disabled={page>=(rows.data?.data?.meta?.totalPages||1)} onClick={()=>setPage(page+1)}>Next</button></div>
   </div>;

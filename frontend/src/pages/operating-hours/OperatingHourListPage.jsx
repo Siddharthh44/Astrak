@@ -38,7 +38,10 @@ export function OperatingHourListPage() {
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState(null);
   const [submittedHours, setSubmittedHours] = useState('');
-  const [readAt, setReadAt] = useState(() => new Date().toISOString().slice(0, 16));
+  const [readAt, setReadAt] = useState(() => {
+    const now = new Date();
+    return new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+  });
   const [source, setSource] = useState('MANUAL');
   const [remarks, setRemarks] = useState('');
 

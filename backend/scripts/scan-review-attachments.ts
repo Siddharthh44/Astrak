@@ -10,7 +10,7 @@ import { admins, demoCredentials, equipment, inspectionDocument } from './review
 import { expectStatus, hostedSession } from './hosted-review-client.js';
 
 const execute = promisify(execFile);
-const { ASTRAK_CLAMSCAN, ASTRAK_CLAM_DATABASE_DIR } = process.env;
+const { ASTRAK_CLAMSCAN, ASTRAK_CLAM_DATABASE_DIR, ASTRAK_REVIEW_ATTACHMENT_TEST_ID } = process.env;
 if (!ASTRAK_CLAMSCAN || !ASTRAK_CLAM_DATABASE_DIR || !isAbsolute(ASTRAK_CLAMSCAN) || !isAbsolute(ASTRAK_CLAM_DATABASE_DIR)) {
   throw new Error('Provide absolute paths for the approved ClamAV executable and signature directory.');
 }
@@ -23,7 +23,9 @@ const directory = await mkdtemp(join(tmpdir(), 'astrak-review-scan-'));
 const saved: string[] = [];
 try {
   const rows = await db.attachment.findMany({ where: { ownerType: 'EQUIPMENT', ownerId: { in: equipment.map(row => row.data.id) },
+    ...(ASTRAK_REVIEW_ATTACHMENT_TEST_ID ? { id: ASTRAK_REVIEW_ATTACHMENT_TEST_ID } : {}),
     fileName: { startsWith: 'Astrak-Review-', endsWith: '-Inspection.csv' }, deletedAt: null, scanStatus: { in: ['QUARANTINED', 'CLEAN'] } } });
+  if (ASTRAK_REVIEW_ATTACHMENT_TEST_ID) assert.equal(rows.length, 1, 'The attachment must match a generated review inspection fixture.');
   const pending = rows.filter(row => row.scanStatus === 'QUARANTINED');
   const assets = new Map(equipment.map(asset => [asset.data.id, asset]));
   for (const row of pending) {

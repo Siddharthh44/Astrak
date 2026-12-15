@@ -4,7 +4,7 @@ import { apiClient } from '../../api/client';
 import { requirementsApi } from '../../api/requirements.api';
 import { useAuth } from '../../auth/useAuth';
 import { PERMISSIONS } from '../../auth/permissions';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 
 const statuses = ['DRAFT', 'SUBMITTED', 'UNDER_REVIEW', 'APPROVED', 'PARTIALLY_FULFILLED', 'REJECTED', 'FULFILLED', 'CANCELLED'];
 const priorities = ['LOW', 'NORMAL', 'HIGH', 'URGENT'];
@@ -45,6 +45,9 @@ export function RequirementListPage() {
   const setField = (setter, field, value) => setter((current) => ({ ...current, [field]: value }));
   const list = values(rows);
   const meta = rows.data?.data?.meta;
+  const projectNames = new Map(values(projects).map(project => [project.id, project.name]));
+  const siteNames = new Map(values(allSites).map(site => [site.id, site.name]));
+  const categoryNames = new Map(values(categories).map(category => [category.id, category.name]));
 
   return <div>
     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem', flexWrap: 'wrap', gap: '1rem' }}>
@@ -83,14 +86,15 @@ export function RequirementListPage() {
     </form>}
 
     {rows.isLoading ? <p role="status">Loading requirements…</p> : !rows.error && !list.length ? <div className="card" style={{ padding: '2rem', textAlign: 'center' }}>No requirements found for these filters.</div> : !rows.error && <div className="table-container"><table className="data-table"><caption className="sr-only">Equipment requirements</caption><thead><tr><th scope="col">Equipment type</th><th scope="col">Project / site</th><th scope="col">Quantity</th><th scope="col">Required dates</th><th scope="col">Priority</th><th scope="col">Status</th><th scope="col">Available</th><th scope="col">Shortfall</th><th scope="col">Actions</th></tr></thead><tbody>{list.map(row => <tr key={row.id}>
-      <td>{row.equipmentType}<br />{row.categoryId || 'Uncategorized'}</td><td>{row.projectId}<br />{row.siteId || 'No site'}</td><td>{row.quantity}</td><td>{row.requiredFrom} – {row.requiredThrough || 'Open ended'}</td><td>{row.priority}</td><td>{row.status}</td><td>{row.availableQuantity ?? 'Not available'}</td><td>{row.shortfallQuantity ?? 'Not available'}</td><td>
+      <td>{row.equipmentType}<br />{row.categoryId ? categoryNames.get(row.categoryId) || 'Assigned category' : 'Uncategorized'}</td><td>{projectNames.get(row.projectId) || 'Assigned project'}<br />{row.siteId ? siteNames.get(row.siteId) || 'Assigned site' : 'No site'}</td><td>{row.quantity}</td><td>{row.requiredFrom} – {row.requiredThrough || 'Open ended'}</td><td>{row.priority}</td><td>{row.status}</td><td>{row.availableQuantity ?? 'Not available'}</td><td>{row.shortfallQuantity ?? 'Not available'}</td><td>
         {hasPermission('ai.use') && hasPermission('equipment.read') && hasPermission('allocations.read') && hasPermission('maintenance.read') && <button onClick={() => {setCandidateId(row.id); candidates.mutate(row.id)}}>Find candidates</button>}
-        {hasPermission('allocations.request') && <a href={`/allocations?requirementId=${encodeURIComponent(row.id)}`}>Create linked allocation</a>}
+        {hasPermission('allocations.request') && ['APPROVED', 'PARTIALLY_FULFILLED'].includes(row.status) &&
+          <Link to={`/allocations?requirementId=${encodeURIComponent(row.id)}`}>Create linked allocation</Link>}
         {row.status === 'DRAFT' && row.requestedById === user?.id && hasPermission(PERMISSIONS.REQUIREMENTS_CREATE) && <button disabled={update.isPending} onClick={() => { setEditing(row); setForm({ projectId: row.projectId, siteId: row.siteId || '', categoryId: row.categoryId || '', specifications: JSON.stringify(row.specifications || {}), equipmentType: row.equipmentType, quantity: row.quantity, requiredFrom: row.requiredFrom, requiredThrough: row.requiredThrough || '', priority: row.priority, justification: row.justification }); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>Edit</button>}
         {row.status === 'DRAFT' && row.requestedById === user?.id && hasPermission(PERMISSIONS.REQUIREMENTS_SUBMIT) && <button disabled={submit.isPending || !Number.isInteger(row.version)} title={!Number.isInteger(row.version) ? 'Server response is missing the required version.' : undefined} onClick={() => submit.mutate(row)}>Submit</button>}
         {row.status === 'SUBMITTED' && hasPermission(PERMISSIONS.REQUIREMENTS_REVIEW) && <div style={{ display: 'grid', gap: '.35rem', minWidth: '12rem' }}><select aria-label={`Decision for ${row.equipmentType}`} value={review[row.id]?.decision || 'APPROVE'} onChange={e => setField(setReview, row.id, { ...review[row.id], decision: e.target.value })}><option value="APPROVE">Approve</option><option value="PARTIALLY_FULFILL">Partially fulfill</option><option value="REJECT">Reject</option></select><input aria-label={`Review reason for ${row.equipmentType}`} placeholder="Reason" value={review[row.id]?.reason || ''} onChange={e => setField(setReview, row.id, { ...review[row.id], reason: e.target.value })} /><button disabled={decide.isPending || !review[row.id]?.reason?.trim()} onClick={() => decide.mutate({ row, decision: review[row.id].decision || 'APPROVE', reason: review[row.id].reason.trim() })}>Save decision</button></div>}
       </td></tr>)}</tbody></table></div>}
-    {candidateId && <section className="card"><h2>Candidate recommendations</h2>{candidates.isPending ? <p>Loading�</p> : candidates.error ? <p role="alert">Recommendations unavailable: {errorText(candidates.error)}</p> : <pre style={{whiteSpace:'pre-wrap'}}>{JSON.stringify(candidates.data?.data?.data,null,2)}</pre>}<p>Recommendations do not approve or reserve equipment.</p></section>}
+    {candidateId && <section className="card"><h2>Candidate recommendations</h2>{candidates.isPending ? <p>Loading…</p> : candidates.error ? <p role="alert">Recommendations unavailable: {errorText(candidates.error)}</p> : <pre style={{whiteSpace:'pre-wrap'}}>{JSON.stringify(candidates.data?.data?.data,null,2)}</pre>}<p>Recommendations do not approve or reserve equipment.</p></section>}
     {([create, update, submit, decide].some(m => m.error)) && <p role="alert">{[create, update, submit, decide].find(m => m.error)?.error?.response?.status === 409 ? 'This requirement changed on the server. Refresh the list before retrying.' : 'The request was denied or failed. Check your permissions and try again.'}</p>}
     <div style={{ marginTop: '1rem' }}><button disabled={page <= 1 || rows.isFetching} onClick={() => setPage(page - 1)}>Previous</button> Page {page} of {Math.max(meta?.totalPages || 0, 1)} <button disabled={page >= (meta?.totalPages || 1) || rows.isFetching} onClick={() => setPage(page + 1)}>Next</button></div>
   </div>;
