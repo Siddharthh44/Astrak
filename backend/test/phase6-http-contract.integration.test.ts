@@ -7,6 +7,7 @@ import pino from 'pino';
 import {createApp} from '../src/app.js';
 import {PrismaAstrakRepository} from '../src/db/prisma-repository.js';
 import {readDatabaseTestConfig} from './helpers/database-safety.js';
+import * as outbox from '../src/notifications/outbox.js';
 
 describe.skipIf(!readDatabaseTestConfig().integrationEnabled)('Phase 6 notification and audit HTTP contracts',()=>{
  const db=new PrismaClient();const app=createApp({db,repository:new PrismaAstrakRepository(db),databaseReady:async()=>{},logger:pino({level:'silent'})});
@@ -30,6 +31,19 @@ describe.skipIf(!readDatabaseTestConfig().integrationEnabled)('Phase 6 notificat
   owner=await login(users[0]!);director=await login(users[1]!);
  });
  afterAll(async()=>{vi.unstubAllGlobals();await db.auditEvent.deleteMany({where:{OR:[{id:{in:audits}},{actorId:{in:users}}]}});await db.notification.deleteMany({where:{id:{in:notifications}}});await db.notificationOutbox.deleteMany({where:{id:{in:notifications}}});await db.session.deleteMany({where:{userId:{in:users}}});await db.userPermissionGrant.deleteMany({where:{userId:{in:users}}});await db.userSite.deleteMany({where:{userId:{in:users}}});await db.userProject.deleteMany({where:{userId:{in:users}}});await db.user.deleteMany({where:{id:{in:users}}});await db.equipment.deleteMany({where:{id:{in:eq}}});await db.site.deleteMany({where:{id:{in:sites}}});await db.project.deleteMany({where:{id:project}});await db.$disconnect()});
+ it('returns the persisted unread count when opportunistic delivery fails', async () => {
+  vi.stubEnv('VERCEL', '1');
+  const delivery = vi.spyOn(outbox, 'processOutboxBatch').mockRejectedValueOnce(new Error('Temporary delivery failure'));
+  try {
+   const response = await request(app).get('/api/v1/notifications/count').set('Cookie', owner.cookie);
+   expect(delivery).toHaveBeenCalledOnce();
+   expect(response.status).toBe(200);
+   expect(response.body.data.unreadCount).toBe(2);
+  } finally {
+   delivery.mockRestore();
+   vi.unstubAllEnvs();
+  }
+ });
  it('checks all notification operations, ownership, visibility, filtering, paging, read persistence and error schemas',async()=>{
   const anonymous={cookie:'',csrf:''};
   for(const path of ['/notifications','/notifications/count'])await call('get',path,path,401,anonymous);

@@ -16,12 +16,12 @@ The audit targets the `codex/astrak-neon-review` branch and the `astrak_review` 
 | Named page routes | 21, plus root redirect and wildcard fallback |
 | Nested tabs and view buttons | 13 declarations across equipment, notifications and maintenance. Three equipment tabs were exercised in the local action flow. |
 | Control counts | The source-generated inventory records baseline and current declaration counts. Initial functional, broken and partial counts remain unclassified where no baseline interaction ran. |
-| Defect groups repaired | 15 source-traced groups in the defect register. A group may cover multiple controls. |
+| Defect groups repaired | 16 source-traced groups in the defect register. A group may cover multiple controls. |
 | Backend changes | Session CSRF bootstrap, scope-safe dashboard availability filtering, equipment status version enforcement and dedicated decommission routing. |
 | Frontend regression | 17 passing tests. |
-| Backend and PostgreSQL regression | 545 passing tests in 59 files, with all 15 migrations applied to an isolated PostgreSQL 19 database. |
+| Backend and PostgreSQL regression | 545 passing tests in 59 files, with all 15 migrations applied to an isolated PostgreSQL 19 database. The notification follow-up and session contracts passed a 35-test targeted PostgreSQL rerun. |
 | Builds and type checks | Vite production build and backend Vercel TypeScript build passed. Vite reports a bundle-size warning. |
-| Local browser | 114 protected route checks across six roles, 14 intended route denials, no browser exceptions and no unexpected API errors in the role run. Five local smoke actions and five additional browser mutation checks passed. |
+| Local browser | 114 protected route checks across six roles, 14 intended route denials, no browser exceptions and no unexpected API errors in the role run. Five local smoke actions, five fleet workflow checks and four registry/access workflow checks passed. |
 | Review Neon | 14 integrity checks returned zero violations, including overlapping reservations, locations, baselines and orphans. The strict check covered 56 foreign keys with zero orphan failures. |
 | Hosted baseline | Route sweep completed for Administrator, Director, Project Manager and Site Supervisor. Maintenance Engineer and Management completed the protected route suite after a connectivity retry. |
 | First stage | `12b00e5` reached Ready without assigning the review domain. Browser evidence included the Administrator action flow. The API confirmed all six roles and reconciled three export formats to 13 Neon inventory records. Browser upload, ClamAV scanning, download, and historical import processing also passed. [Staged build](https://astrak-review-ozcg042x8-siddharth-mugadur-s-projects.vercel.app) |
