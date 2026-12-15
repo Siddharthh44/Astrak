@@ -28,6 +28,7 @@ The audit targets the `codex/astrak-neon-review` branch and the `astrak_review` 
 | Latest staged source | [`8f4f487`](https://github.com/Siddharthh44/Astrak/commit/8f4f487fdef855c752ac8091c6a76c19baab2dfd) |
 | Latest candidate | [Staged review deployment](https://astrak-review-qcyhsz6sx-siddharth-mugadur-s-projects.vercel.app), ready with JSON database readiness. No production URL was assigned. |
 | Latest hosted API | All six sessions, scope and CSRF checks passed. CSV, XLSX and PDF previews/exports reconciled to 13 scoped Neon inventory records. |
+| Latest administrator browser check | Six actions passed, including dashboard count reconciliation, equipment pagination and detail tabs, filtered CSV download, two-tab CSRF and profile persistence, and same-browser role isolation. An earlier count assertion differed while synthetic writes were active. |
 | Latest notification check | Browser opened a delivered requirement notification and persisted the read action. The unread count decreased by one. The scheduler rerun processed one pending synthetic event. |
 | Promotion blockers | Exhaustive per-control and hosted mutation replay remain incomplete. A Groq-backed question returned HTTP 503. An earlier scheduler invocation returned HTTP 503 and the latest scheduler rerun passed. |
 | Canonical review deployment | Existing review deployment continues to serve [astrak-review.vercel.app](https://astrak-review.vercel.app). Promotion requires the outstanding candidate acceptance documented in the journey report. |
