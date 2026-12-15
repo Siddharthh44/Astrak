@@ -36,3 +36,12 @@ Open verification items are tracked by journey in the [end-to-end report](END_TO
 | Credential revocation and unattended attachment scanning | External release gates. | Credential management access and an approved continuous scanner identity are outstanding. |
 
 The [final acceptance report](../deployment/FINAL_ACCEPTANCE_REPORT.md) records the release decision. The [interaction matrix](FRONTEND_INTERACTION_MATRIX.md) records the open control contexts.
+
+## Remaining-control release follow-up
+
+| Defect | Disposition | Evidence |
+| --- | --- | --- |
+| UI-319 named-project maintenance query returned 503 | Fixed on the staged build. Groq HTTP 400 invalid_request_error with tool_use_failed came from the generated maintenance.search projectId argument. It contained a name where a UUID was required. | Scoped projectName lookup, exact hosted browser Retry with edited draft left unsent, and stored Groq interaction c937f829-77ea-4759-a676-ed6cf7ae6e5c. |
+| Dashboard drilldowns used different populations from their tiles and queue count | Fixed on the staged build. Deployed equipment uses the same active deployment and safety hold rules. The maintenance view initially shows due and overdue equipment, and pending review selects submitted and under-review allocations. | All four Administrator KPI totals and the Director's scoped pending-review count reconciled through the browser. |
+| Fresh authentication after a permission override was unverified | Closed for a disposable Management user. | Prior session revoked, fresh authenticated equipment request returned 403, equipment navigation was removed, and removing the override restored access. |
+| Quarantine depended on fixture-specific scans | A continuous worker is implemented and verified locally. | Worker picked up an ordinary upload automatically. Hosted worker environment and dedicated identity remain outstanding. |

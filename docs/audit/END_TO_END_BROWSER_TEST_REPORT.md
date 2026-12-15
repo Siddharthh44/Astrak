@@ -39,3 +39,22 @@ The guarded replay scripts are in backend/scripts. From backend, use Node with t
 | test-hosted-closure-maintenance.mts | Submit, verify and reject readings, preventive threshold, checklist, parts, safety hold and independent verification |
 
 The [control matrix](FRONTEND_INTERACTION_MATRIX.md) classifies tested controls individually. Report, notification and scoped Groq recovery used a controlled browser transport failure followed by live responses. Earlier retry of a broader maintenance query returned 503 and remains open in the defect register.
+
+## Remaining-control release batches
+
+The machine-readable [ledger](FRONTEND_REMAINING_LEDGER.json) preserves the original 166 unresolved IDs and records the new clear-deployed-filter declaration. Run the targeted scripts from backend using the approved review environment and exact staged origin. Replays persist outcomes to an ignored JSON path. Apply an evidence batch with node frontend/test/acceptance-ledger.mjs and the batch path from the repository root.
+
+| Script | Observable result |
+| --- | --- |
+| test-hosted-release-navigation.mts | Role dashboard shortcuts, count reconciliation, project drilldowns and controlled transport recovery |
+| test-hosted-release-schedules.mts | Browser changes to current and future schedules on one disposable asset, with Neon and independent account readback |
+| test-hosted-release-audit-report.mts | Eight audit filter inputs, event details, both pagination directions and scoped utilization report dates |
+| test-hosted-release-groq.mts | Live retry preserves the failed prompt after its text box changes. Provider-backed results and source records are checked in Neon |
+| test-hosted-release-identity.mts | Fresh sign-in after explicit equipment denial and restoration, password change and revocation of a peer session |
+| test-hosted-release-equipment.mts | Equipment registry refresh, cancellation, fields and record-scoped history links |
+| test-hosted-release-readings.mts | Scoped asset selector and recovery, read-only field, empty-state submit, source and remarks, refresh and cancellation |
+| test-hosted-release-candidates.mts | Find candidates used genuine Groq-backed scope evidence, excluded mismatched equipment and created no allocations |
+| test-hosted-release-pdf.mts | Extracted text from the scoped PDF and checked every displayed field against its live report row |
+| test-local-attachment-worker.mts | Local persistent worker automatically clears a fresh quarantine upload and writes one audit event |
+
+The full report lists partial journeys and controls still awaiting eligible evidence. [Final acceptance report](../deployment/FINAL_ACCEPTANCE_REPORT.md)

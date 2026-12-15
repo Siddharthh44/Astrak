@@ -36,3 +36,14 @@ Invalidation is local to one browser tab. Other tabs refresh when stale and focu
 | Read a scoped notification | Linked record opened, unread count fell by one and Neon held READ. | Earlier hosted stage |
 
 Dashboard totals after each mutation and the remaining cross-module refresh states are tracked in the [final acceptance report](../deployment/FINAL_ACCEPTANCE_REPORT.md).
+
+## Remaining-control release readbacks
+
+| Change | Verified downstream outcome | Evidence |
+| --- | --- | --- |
+| Current and future maintenance schedules | The same browser updated the active interval to 200 hours and the upcoming band to 20 hours. Saving tomorrow's 325-hour interval left today's interval unchanged. An independent Engineer read the active schedule and Neon retained the verified hours and previous baseline. | Exact staged candidate |
+| Explicit equipment denial and removal | Existing user sessions were revoked. A fresh denied session had no equipment navigation and direct API access returned 403. A fresh session after removal restored equipment access. | Exact staged candidate, disposable identity |
+| Password update | A separate peer session returned 401 after a successful browser update. A new login succeeded with the replacement credential. | Exact staged candidate, same disposable identity |
+| Attachment scanner | The standalone local worker picked up a newly uploaded file, cleared quarantine, and wrote the corresponding audit event. | Guarded loopback PostgreSQL and genuine ClamAV |
+
+The four dashboard drilldowns matched scoped counts on this candidate. Reconciliation after all mutation types, bounded focus refresh in a second tab, and asynchronous notification delivery remain open.

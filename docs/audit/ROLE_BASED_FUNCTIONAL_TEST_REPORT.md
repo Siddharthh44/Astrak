@@ -45,3 +45,7 @@ The first stage exposed a notification count HTTP 500 during the Engineer and Ma
 The runner checked the authenticated server role and observed linked and direct route behavior. The Director reached audit and was denied Users and Imports. Manager, Supervisor, Engineer and Management were denied all three administrative routes. The Management Return to Dashboard action was independently clicked successfully. Role sweeps cover route access and navigation. Mutation and control acceptance are logged in the [interaction matrix](FRONTEND_INTERACTION_MATRIX.md).
 
 Run the frontend test:browser script with ASTRAK_BROWSER_ORIGIN set to the exact candidate, ASTRAK_BROWSER_CREDENTIALS pointing to approved local review credentials, and ASTRAK_BROWSER_EVIDENCE to capture sanitized JSON. [Exact candidate](https://astrak-review-dg3ycski4-siddharth-mugadur-s-projects.vercel.app)
+
+## Remaining-control candidate
+
+All six roles completed the full route sweep against dpl_6dxuY32iEwEnDcKNszhjgfiFbV4V. The first Supervisor attempt timed out at sign-in during parallel acceptance testing. A focused rerun completed all 19 Supervisor routes against the same deployment. The combined result was 114 route checks, 14 expected denials and zero uncaught browser exceptions. A separate disposable Management account reauthenticated after a permission override and was denied access through both the equipment route and its API. Removing the override restored normal access.

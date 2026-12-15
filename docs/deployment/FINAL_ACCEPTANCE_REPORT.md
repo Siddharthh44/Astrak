@@ -1,5 +1,66 @@
 # Astrak final acceptance report
 
+## Remaining-control release follow-up
+
+**Release held.** The latest Ready review candidate is [dpl_6dxuY32iEwEnDcKNszhjgfiFbV4V](https://astrak-review-an2nfr9pm-siddharth-mugadur-s-projects.vercel.app), built from [2ac8dc6](https://github.com/Siddharthh44/Astrak/commit/2ac8dc68271c49ae0c5aca2374a4e0a7d9981bef). It was staged without moving [astrak-review.vercel.app](https://astrak-review.vercel.app). The canonical and rollback deployment remains dpl_ErVCTFC3WkT2nJ8qcNQV3vra8TMH. The [review branch](https://github.com/Siddharthh44/Astrak/tree/codex/astrak-neon-review) contains the application changes, evidence and targeted replays. The required release gates still hold promotion, PR creation and merge.
+
+| Measure | Latest result |
+| --- | --- |
+| Interactive declarations | 398, with one added clear-deployed-filter control |
+| Browser verified | 301. This follow-up resolved 69 original declarations and verified the newly added control. |
+| Untested or partial | 97 |
+| Failed declaration | 0. The genuine retry requirement for UI-319 passed. |
+| Role and route sweep | 114 route checks, 14 expected denials, zero uncaught page exceptions. The Supervisor's first login timed out and the staged rerun passed. |
+| Regression | 551 backend tests across 59 files on migrated disposable PostgreSQL with serial file execution, plus 17 frontend tests and a successful build. |
+| Neon integrity | All 15 migrations recorded. Zero violations across 14 checks and zero orphan failures across 56 foreign keys after fixture cleanup. |
+
+The [machine-readable ledger](../audit/FRONTEND_REMAINING_LEDGER.json) retains the original queue of 166 declarations and identifies each outstanding test context. Legitimate route denials are recorded in the role results and are independent of the control count.
+
+### Verified changes and workflows
+
+- All four Administrator KPI drilldowns reconciled to 87 fleet assets, 18 currently deployed assets, 19 available assets, and 18 due or overdue maintenance assets at the test snapshot. The staged equipment registry restored the full count after clearing its deployed filter. The Director's pending-review link opened the matching scoped queue and reconciled its zero-count snapshot.
+- Browser changes to one disposable asset produced a current 200-hour schedule with a 20-hour warning band and a future 325-hour schedule. The future record left the current browser and independent Engineer readbacks unchanged. The verified reading remained 100 and the maintenance baseline was preserved.
+- The audit browser submitted all eight filters, opened a persisted audit event, and navigated forward and back through actual result pages. The utilization report applied both business dates and a selected site. The staged inventory PDF reconciled 91 field values across 13 rows and seven columns to the scoped report preview and Neon count.
+- A disposable Management user's existing session was revoked after an equipment.read denial. A fresh login reflected the denial in navigation, the protected view, and an HTTP 403 equipment request. Removing the override restored access through a fresh session. The password form rejected an incorrect current password, updated the password on a valid attempt, revoked the peer session and accepted the new password on fresh login.
+- The operating-hours browser restored a failed equipment load, selected the disposable asset, opened its empty-state submission action, and cancelled without writing. A second attempt persisted telemetry source and remarks together. The browser refreshed and dismissed the success message. Cancelling rejection left the reading SUBMITTED until terminal cleanup.
+
+### Groq evidence and ownership
+
+The failed named-project question reproduced Groq HTTP 400 with type invalid_request_error, code tool_use_failed and a UUID argument validation error for maintenance.search. The request used model openai/gpt-oss-20b, the tool phase, a 4,839-byte request body and a 768-token tool response limit. Groq selected maintenance.search and generated projectId from the human-readable project name. The narrative schema was never reached in that attempt. A narrow equipment question succeeded with the same model and comparable size. The adapter now distinguishes tool argument failures from generic bad requests. Named maintenance requests have a scoped exact projectName lookup, and Retry reuses the prior submitted prompt. [Groq tool-call validation](https://console.groq.com/docs/tool-use/local-tool-calling)
+
+| Staged query | Stored Groq interaction | Evidence |
+| --- | --- | --- |
+| Exact previously failing question through Retry | c937f829-77ea-4759-a676-ed6cf7ae6e5c | Original prompt was sent after the browser draft changed. One scoped overdue reference matched Neon. |
+| Which equipment is overdue? | 372f0e90-6115-40bf-8fbb-e8bc1d1d563e | Two scoped overdue references. |
+| Overdue equipment with verified hours and thresholds | cda8f7af-f6f6-4bee-806d-d0a50c30fb0c | Six referenced assets checked against derived maintenance state. |
+| Equipment approaching maintenance | ccda4fbc-621e-46ce-be78-17e3cc1c6f45 | Two scoped upcoming references. |
+| Project with the highest overdue count | d85481d6-c169-4c4f-9a28-223255234f4c | Provider used the scoped maintenance aggregate and 12 supporting asset references. |
+| Work orders requiring verification | 7d2c50ad-2608-49df-b067-99430ad3f5c8 | Successful empty-queue response on retry after a temporary provider quota failure. |
+| Equipment recommendation | 6bc442c3-3de1-4ceb-8951-b2a212d26d7b | Hosted Find candidates included the available matching asset and excluded the mismatched asset. No allocation was written. A separate quota retry produced a genuine requirement-only result. |
+
+Groq organization credential management was unavailable. The owner must revoke the previously exposed key, provision the replacement in the approved Vercel secret store and make deployments that relied on the old key inactive according to the rollback plan. Then verify replacement authentication and genuine hosted responses. A successful request using the configured secret cannot establish rotation.
+
+### Attachment worker, cron and fixture cleanup
+
+The persistent attachment worker reads the actual stored bytes through the storage adapter, checks the uploaded SHA-256 and byte count, checks signatures, and verifies a ClamAV verdict inside a bounded PostgreSQL claim. It records CLEAN or REJECTED with an audit event. Unavailable storage, invalid digests, scanner failure and timeouts preserve quarantine, and interrupted transactions release their claims. The local daemon discovered an ordinary upload on its own and produced an authorized clean download and exactly one completion audit event. The integration suite exercised clean and harmless infected samples, unavailable scanner, mismatch, interruption, duplicate claim and blocked download or status mutation.
+
+The hosted prerequisite is an approved persistent worker host with a maintained ClamAV signature directory, a private Blob credential for the approved review store, and an isolated database login named astrak_review_scanner. The worker verifies the Neon project and branch on startup. Its database access needs attachment reads and scan-status updates and audit reads and inserts. The HTTP application role and existing quarantine are preserved. Bind secrets through the host's secret store and keep the worker outside Vercel functions. No hosted daemon was provisioned. [Vercel private Blob access](https://vercel.com/docs/vercel-blob)
+
+Three candidate notification endpoint calls returned 200. The import/export worker completed two authenticated empty-queue runs. Both endpoints returned 401 without authorization. Vercel cron is configured for daily notification and job execution. The canonical runtime log retention excludes the configured execution windows, and the available recent window has no matching logs. Actual scheduled cadence therefore remains unverified.
+
+| Temporary fixture | Terminal outcome |
+| --- | --- |
+| RELEASE-PM-0a00e0e4 | Decommissioned through the review API after current and future schedule verification. Reading and schedule audit history retained. |
+| Disposable Management user 147bc007-b149-4e39-9729-5b6068fbe469 | Suspended after session and password verification. Temporary credentials stayed in memory. |
+| REL-EQ-EB8DD90F | Decommissioned after equipment field and history checks. |
+| REL-EQ-0FB335E7 category | Disabled after category creation and filter verification. |
+| Temporary candidate matching and mismatching assets | Decommissioned after candidate testing. Review requirements and audit history were preserved. |
+| REL-READ-0c55e779 | Pending test reading rejected for cleanup and its disposable equipment decommissioned. |
+
+Remaining gates include the open control declarations, full post-mutation synchronization, real failed and expired export-job browser states, verified credential rotation, and approved continuous hosting for attachment scanning. The original production Neon environment was outside the work.
+
+## Previous candidate evidence
+
 15 December 2026 · Review release held
 
 ## Release decision

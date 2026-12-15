@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AIProviderError } from '../src/ai/contracts.js';
 import { createGroqProvider, GroqProvider } from '../src/ai/providers/groq.js';
+import { createAITools } from '../src/ai/tools.js';
 
 const request = {
   task: 'operations-assistant' as const,
@@ -54,6 +55,13 @@ describe('Groq provider adapter', () => {
     const provider = new GroqProvider({ apiKey: 'test-key', model: 'openai/gpt-oss-20b' });
     await expect(provider.complete(request, new AbortController().signal)).rejects.toMatchObject({ code: 'TOOL_VALIDATION_FAILED', retryable: false });
     await expect(provider.complete(request, new AbortController().signal)).rejects.toMatchObject({ code: 'INVALID_REQUEST', retryable: false });
+    const maintenanceSearch = createAITools({} as Parameters<typeof createAITools>[0]).find((tool) => tool.name === 'maintenance.search')!;
+    const projectName = 'Synthetic Test Project';
+    expect(maintenanceSearch.inputSchema.safeParse({ projectId: projectName }).success).toBe(false);
+    expect(maintenanceSearch.inputSchema.safeParse({ projectName, status: 'OVERDUE' }).success).toBe(true);
+    expect(maintenanceSearch.providerSchema.properties).toMatchObject({
+      projectId: { type: 'string', format: 'uuid' }, projectName: { type: 'string' },
+    });
   });
 
   it('parses only the expected final envelope and rejects malformed JSON', async () => {
