@@ -399,6 +399,7 @@ describe('backend foundation vertical slice', () => {
     expect(response.body.data.scope).toEqual({ projectIds: [ids.project1], siteIds: [ids.site1] });
     expect(response.body.data.permissions).toContain('readings.verify');
     expect(response.body.data.csrfToken).toBeTruthy();
+    expect(response.body.data.csrfToken).toBe(engineerCsrf);
     expect(response.headers['set-cookie']).toBeUndefined();
     engineerCsrf = response.body.data.csrfToken as string;
   });
@@ -975,9 +976,9 @@ describe('backend foundation vertical slice', () => {
       reason: 'Direct decommission attempt',
       expectedVersion: 1,
     });
-    // This should work since the state machine allows it
-    expect(invalid.status).toBe(200);
-    expect(invalid.body.data.currentStatus).toBe('DECOMMISSIONED');
+    expect(invalid.status).toBe(409);
+    const detail = await request(app).get(`/api/v1/equipment/${eqId}`).set('Cookie', directorCookie);
+    expect(detail.body.data.currentStatus).toBe('IDLE');
   });
 
   it('decommissions equipment removing project/site assignment', async () => {

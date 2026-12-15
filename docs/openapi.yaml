@@ -584,6 +584,7 @@ paths:
         - { name: siteId, in: query, schema: { $ref: '#/components/schemas/UUID' } }
         - { name: maintenanceLevel, in: query, schema: { $ref: '#/components/schemas/MaintenanceAlertLevel' } }
         - { name: availableFrom, in: query, schema: { $ref: '#/components/schemas/Date' } }
+        - { name: availableToday, in: query, description: Scope to the dashboard's Available Now fleet on the Asia/Kolkata business date., schema: { type: string, enum: ['true'] } }
         - { name: availableThrough, in: query, schema: { $ref: '#/components/schemas/Date' } }
         - { $ref: '#/components/parameters/Sort' }
         - { $ref: '#/components/parameters/Order' }
@@ -668,7 +669,7 @@ paths:
       operationId: transitionEquipmentStatus
       x-permissions: [equipment.update]
       security: [{ SessionCookie: [], CsrfHeader: [] }]
-      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [toStatus, reason, expectedVersion], properties: { toStatus: { $ref: '#/components/schemas/EquipmentStatus' }, reason: { type: string }, expectedVersion: { type: integer, minimum: 1 } }, additionalProperties: false } } } }
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [toStatus, reason, expectedVersion], properties: { toStatus: { $ref: '#/components/schemas/EquipmentStatus' }, reason: { type: string }, expectedVersion: { type: integer, minimum: 1, description: Equipment updatedAt as Unix epoch milliseconds. } }, additionalProperties: false } } } }
       responses:
         '200': { description: "Validated status transition", content: { application/json: { schema: { $ref: '#/components/schemas/EquipmentResponse' } } } }
         '409': { $ref: '#/components/responses/Conflict' }

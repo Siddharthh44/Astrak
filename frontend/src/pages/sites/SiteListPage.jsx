@@ -1,37 +1,28 @@
 import { RegistryManagement } from '../../components/ui/RegistryManagement';
-import React, { useState, useEffect } from 'react';
-import { projectsApi } from '../../api/projects.api';
+import React, { useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { useAuth } from '../../auth/useAuth';
+import { useScopedOptions } from '../../api/scoped-options';
 import { MapPin, RefreshCw, Layers } from 'lucide-react';
 import { ApiErrorState } from '../../components/ui/ApiErrorState';
-import { readPageResponse } from '../../api/response.js';
 
 export function SiteListPage() {
-  const [sites, setSites] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-
-  const fetchSites = () => {
-    setLoading(true);
-    setError(null);
-    projectsApi
-      .getSites()
-      .then((res) => {
-        setSites(readPageResponse(res).items);
-        setLoading(false);
-      })
-      .catch((err) => {
-        setError(err);
-        setLoading(false);
-      });
-  };
-
-  useEffect(() => {
-    fetchSites();
-  }, []);
+  const { hasPermission } = useAuth();
+  const [params] = useSearchParams();
+  const query = useScopedOptions('scoped-sites');
+  const projects = useScopedOptions('scoped-projects', hasPermission('projects.read'));
+  const [projectId, setProjectId] = useState(params.get('projectId') || '');
+  const [status, setStatus] = useState('');
+  const [search, setSearch] = useState('');
+  const names = new Map(projects.data?.map(project => [project.id, project.name]));
+  const needle = search.trim().toLowerCase();
+  const sites = (query.data || []).filter(site => (!projectId || site.projectId === projectId) &&
+    (!status || site.status === status) && `${site.code} ${site.name}`.toLowerCase().includes(needle));
+  const { isPending: loading, error, refetch: fetchSites } = query;
 
   return (
     <div>
-      <RegistryManagement kind="site" onSaved={fetchSites} />
+      <RegistryManagement kind="site" />
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem', flexWrap: 'wrap', gap: '1rem' }}>
         <div>
           <h1 style={{ fontSize: '1.5rem', fontWeight: 700 }}>Project Sites & Equipment Yards</h1>
@@ -44,6 +35,17 @@ export function SiteListPage() {
           <span>Refresh</span>
         </button>
       </div>
+      <div className="filter-bar">
+        <label>Search sites <input value={search} onChange={e => setSearch(e.target.value)} /></label>
+        <label>Project <select value={projectId} onChange={e => setProjectId(e.target.value)}>
+          <option value="">All projects</option>
+          {projects.data?.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
+        </select></label>
+        <label>Status <select value={status} onChange={e => setStatus(e.target.value)}>
+          <option value="">All statuses</option>
+          {['ACTIVE', 'INACTIVE', 'CLOSED'].map(value => <option key={value}>{value}</option>)}
+        </select></label>
+      </div>
 
       {error ? <ApiErrorState error={error} onRetry={fetchSites} title="Sites unavailable" /> : null}
 
@@ -53,7 +55,7 @@ export function SiteListPage() {
             <tr>
               <th>Site Code</th>
               <th>Site / Yard Name</th>
-              <th>Associated Project ID</th>
+              <th>Associated project</th>
               <th>Location</th>
               <th>Status</th>
             </tr>
@@ -69,8 +71,7 @@ export function SiteListPage() {
               <tr>
                 <td colSpan="5" style={{ textAlign: 'center', padding: '2rem', color: 'var(--color-text-muted)' }}>
                   <Layers size={32} style={{ margin: '0 auto 0.5rem', opacity: 0.5 }} />
-                  <div>No Sites in Scope</div>
-                  <div style={{ fontSize: '0.75rem', marginTop: '0.25rem' }}>No site records found for your active permission scope.</div>
+                  <div>No matching sites</div>
                 </td>
               </tr>
             ) : (
@@ -79,9 +80,11 @@ export function SiteListPage() {
                   <td>
                     <span style={{ fontWeight: 700, fontFamily: 'monospace' }}>{s.code}</span>
                   </td>
-                  <td style={{ fontWeight: 600 }}>{s.name}</td>
+                  <td style={{ fontWeight: 600 }}>{s.name}<div>{s.supervisorIds?.length || 0} assigned supervisors</div>
+                    {hasPermission('equipment.read') && <Link to={`/equipment?projectId=${s.projectId}&siteId=${s.id}`}>Site equipment</Link>}
+                  </td>
                   <td>
-                    <span style={{ fontFamily: 'monospace', fontSize: '0.75rem' }}>{s.projectId}</span>
+                    {names.get(s.projectId) || 'Assigned project'}
                   </td>
                   <td>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}>

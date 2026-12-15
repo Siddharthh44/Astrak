@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { apiClient } from '../../api/client';
+import { useSearchParams } from 'react-router-dom';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { KpiCard } from '../../components/ui/KpiCard';
 import { DataTable } from '../../components/ui/DataTable';
@@ -20,10 +21,11 @@ function defaultDates() {
 }
 
 export function LiveAnalyticsPage() {
-  const [form, setForm] = useState(defaultDates);
+  const [searchParams] = useSearchParams();
+  const [form, setForm] = useState(() => ({ ...defaultDates(), projectId: searchParams.get('projectId') || '' }));
   const [params, setParams] = useState(() => {
     const d = defaultDates();
-    return { from: d.from, through: d.through };
+    return { from: d.from, through: d.through, ...(searchParams.get('projectId') ? { projectId: searchParams.get('projectId') } : {}) };
   });
   const [type, setType] = useState('utilization');
 

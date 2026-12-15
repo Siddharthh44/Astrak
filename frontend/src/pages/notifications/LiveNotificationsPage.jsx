@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { NavLink } from 'react-router-dom';
 import { notificationsApi } from '../../api/notifications.api';
 import { PageHeader } from '../../components/ui/PageHeader';
@@ -17,7 +17,6 @@ function resourceIcon(type) {
 }
 
 export function LiveNotificationsPage() {
-  const qc = useQueryClient();
   const [page, setPage] = useState(1);
   const [status, setStatus] = useState('');
   const [category, setCategory] = useState('');
@@ -28,25 +27,23 @@ export function LiveNotificationsPage() {
     refetchInterval: 60_000,
   });
 
-  const refresh = () => qc.invalidateQueries({ queryKey: ['notifications'] });
 
   const mutation = useMutation({
     mutationFn: (id) => (id ? notificationsApi.markRead(id) : notificationsApi.markAllRead()),
-    onSuccess: refresh,
   });
 
   const items = list.data?.data?.data || [];
   const meta = list.data?.data?.meta;
 
   const destination = (n) =>
-    n.resourceType === 'ALLOCATION'
+    n.resourceType?.toUpperCase() === 'ALLOCATION'
       ? `/allocations?allocationId=${encodeURIComponent(n.resourceId)}`
-      : n.resourceType === 'WORK_ORDER'
-        ? '/maintenance'
-        : n.resourceType === 'EQUIPMENT'
-          ? '/equipment'
-          : n.resourceType === 'REQUIREMENT'
-            ? '/requirements'
+      : n.resourceType?.toUpperCase() === 'WORK_ORDER'
+        ? `/maintenance?workOrderId=${encodeURIComponent(n.resourceId)}`
+        : n.resourceType?.toUpperCase() === 'EQUIPMENT'
+          ? `/equipment?equipmentId=${encodeURIComponent(n.resourceId)}`
+          : n.resourceType?.toUpperCase() === 'REQUIREMENT'
+            ? `/requirements?requirementId=${encodeURIComponent(n.resourceId)}`
             : null;
 
   return (

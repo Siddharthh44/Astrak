@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { apiClient } from '../../api/client';
+import { useScopedOptions } from '../../api/scoped-options';
 import { useAuth } from '../../auth/useAuth';
 import { shouldPollJob, readExportResponse } from '../../api/jobs.js';
 import { PageHeader } from '../../components/ui/PageHeader';
@@ -40,9 +41,11 @@ export function LiveReportsPage() {
   const [filters, setFilters] = useState({});
   const [format, setFormat] = useState('CSV');
   const [jobId, setJobId] = useState('');
-  const [jobFormat, setJobFormat] = useState('');
+  const [jobFileName, setJobFileName] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const projects = useScopedOptions('scoped-projects', hasPermission('projects.read'));
+  const sites = useScopedOptions('scoped-sites', hasPermission('sites.read'));
 
   const report = useQuery({
     queryKey: ['reports', type, page, filters],
@@ -64,8 +67,8 @@ export function LiveReportsPage() {
       const result = await readExportResponse(res);
       if (result.kind === 'job') {
         setJobId(result.job.id);
-        setJobFormat(format);
-        setMessage('Export queued. A configured worker must process it.');
+        setJobFileName(`astrak-${type.toLowerCase()}.${format.toLowerCase()}`);
+        setMessage('Export queued.');
       } else {
         download(result.blob, `astrak-${type.toLowerCase()}.${format.toLowerCase()}`);
         setJobId('');
@@ -85,7 +88,7 @@ export function LiveReportsPage() {
     setBusy(true);
     try {
       const res = await apiClient.get(`/report-exports/${jobId}/download`, { responseType: 'blob' });
-      download(res.data, `astrak-export.${jobFormat.toLowerCase()}`);
+      download(res.data, jobFileName);
     } catch {
       setMessage('Download unavailable or access has changed.');
     } finally {
@@ -155,14 +158,20 @@ export function LiveReportsPage() {
         {[
           ['from', 'From', 'date'],
           ['through', 'Through', 'date'],
-          ['projectId', 'Project ID', 'text'],
-          ['siteId', 'Site ID', 'text'],
         ].map(([k, l, t]) => (
           <label key={k} className="filter-field">
             {l}
-            <input type={t} value={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.value })} />
+            <input type={t} min={k === 'through' ? form.from || undefined : undefined} value={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.value })} />
           </label>
         ))}
+        <label className="filter-field">Project <select value={form.projectId} onChange={e => setForm({ ...form, projectId: e.target.value, siteId: '' })}>
+          <option value="">All projects</option>
+          {projects.data?.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
+        </select></label>
+        <label className="filter-field">Site <select value={form.siteId} onChange={e => setForm({ ...form, siteId: e.target.value })}>
+          <option value="">All sites</option>
+          {sites.data?.filter(site => !form.projectId || site.projectId === form.projectId).map(site => <option key={site.id} value={site.id}>{site.name}</option>)}
+        </select></label>
         <button type="submit" className="btn btn-secondary btn-sm">
           Apply Filters
         </button>
@@ -173,7 +182,9 @@ export function LiveReportsPage() {
       {jobId && (
         <section className="card" style={{ padding: '1rem', marginBottom: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div>
-            <strong>Export Job</strong> · <StatusBadge status={j?.status || 'PENDING'} /> · <code>{jobId}</code>
+            <strong>Export Job</strong> · <StatusBadge status={j?.status || 'QUEUED'} /> · <code>{jobId}</code>
+            {job.error && <p role="alert">Export status is unavailable. <button onClick={() => job.refetch()}>Retry status</button></p>}
+            {j?.status === 'FAILED' && <p role="alert">Export processing failed. You can request a new export.</p>}
           </div>
           {j?.downloadAvailable && (
             <button className="btn btn-primary btn-sm" disabled={busy} onClick={getDownload}>

@@ -55,9 +55,10 @@ export function createApp({ repository, workOrders, db, databaseReady, logger = 
     serializers: { req: (req: any) => ({ id: req.id, method: req.method, url: String(req.url ?? '').split('?')[0] }), res: (res: any) => ({ statusCode: res.statusCode }) },
   }));
   app.use(helmet({ crossOriginResourcePolicy: { policy: 'same-site' } }));
+  const deploymentOrigin = process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : undefined;
   app.use(cors({
     origin(origin, callback) {
-      if (!origin || env.APP_ORIGINS.includes(origin)) return callback(null, true);
+      if (!origin || origin === deploymentOrigin || env.APP_ORIGINS.includes(origin)) return callback(null, true);
       return callback(new ApiError(403, 'FORBIDDEN', 'Origin is not permitted by CORS policy.'));
     },
     credentials: true,

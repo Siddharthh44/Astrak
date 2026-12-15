@@ -30,11 +30,13 @@ import { LiveNotificationsPage } from './pages/notifications/LiveNotificationsPa
 import { ProfilePage } from './pages/profile/ProfilePage';
 
 import { PERMISSIONS } from './auth/permissions';
+import { apiClient } from './api/client';
+import { synchronizeQueries } from './api/query-sync.js';
 
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      refetchOnWindowFocus: false,
+      refetchOnWindowFocus: true,
       retry: (failureCount, error) => {
         const status = error?.response?.status;
         if (status >= 400 && status < 500) return false;
@@ -45,6 +47,7 @@ const queryClient = new QueryClient({
     },
   },
 });
+synchronizeQueries(apiClient, queryClient);
 
 export function App() {
   return (

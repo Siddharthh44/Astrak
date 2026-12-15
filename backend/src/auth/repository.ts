@@ -149,6 +149,7 @@ export type EquipmentDto = {
 };
 
 export type EquipmentListFilters = {
+  availableToday?: boolean;
   q?: string;
   status?: string;
   type?: string;

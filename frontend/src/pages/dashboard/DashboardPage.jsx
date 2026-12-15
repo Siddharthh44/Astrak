@@ -45,7 +45,7 @@ const STATUS_COLORS = {
 };
 
 export function DashboardPage() {
-  const { user, role } = useAuth();
+  const { user, role, hasPermission } = useAuth();
 
   const { data: res, isLoading, error, refetch } = useQuery({
     queryKey: ['dashboard', role],
@@ -91,6 +91,12 @@ export function DashboardPage() {
     name: name.replace('_', ' '),
     value,
   }));
+  const drilldowns = {
+    'fleet-total': hasPermission('equipment.read') && '/equipment',
+    'deployed-active': hasPermission('allocations.read') && '/allocations?status=DEPLOYED',
+    'available-pool': hasPermission('equipment.read') && '/equipment?availability=today',
+    'pm-alerts': hasPermission('maintenance.read') && '/maintenance?tab=cycles&alerts=all',
+  };
 
   return (
     <div className="content-fade-in" style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
@@ -133,7 +139,9 @@ export function DashboardPage() {
       <div className="grid-cols-4">
         {dashboardData.kpis?.map((kpi) => (
           <div key={kpi.id} className="kpi-card" style={{ transition: 'transform 0.15s ease, box-shadow 0.15s ease' }}>
-            <div className="kpi-title">{kpi.title}</div>
+            <div className="kpi-title">{drilldowns[kpi.id]
+              ? <NavLink to={drilldowns[kpi.id]}>{kpi.title}</NavLink>
+              : kpi.title}</div>
             <div className="kpi-value">{displayMetric(kpi.value)}</div>
             <div className="kpi-subtext">
               <span>{kpi.subtext}</span>

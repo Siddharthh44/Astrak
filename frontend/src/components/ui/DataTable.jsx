@@ -86,6 +86,13 @@ export function DataTable({
                 key={rowKey(row)}
                 className={onRowClick ? 'data-table-row--clickable' : ''}
                 onClick={() => onRowClick?.(row)}
+                tabIndex={onRowClick ? 0 : undefined}
+                onKeyDown={onRowClick ? (event) => {
+                  if (event.target === event.currentTarget && ['Enter', ' '].includes(event.key)) {
+                    event.preventDefault();
+                    onRowClick(row);
+                  }
+                } : undefined}
               >
                 {columns.map((col) => (
                   <td key={col.key} style={{ textAlign: col.align || 'left' }}>

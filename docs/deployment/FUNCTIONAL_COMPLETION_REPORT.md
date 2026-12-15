@@ -1,5 +1,33 @@
 # Astrak — Functional Completion Report
 
+## 15 December 2026 frontend and integration audit
+
+The audit targets the `codex/astrak-neon-review` branch and the `astrak_review` database. The sections below this entry describe the separate 10 December baseline.
+
+- [Interaction inventory](../audit/FRONTEND_INTERACTION_MATRIX.md)
+- [Functional defect register](../audit/FUNCTIONAL_DEFECT_REGISTER.md)
+- [Page, API and database mapping](../audit/PAGE_API_DATABASE_MAPPING.md)
+- [Cross-module synchronization](../audit/CROSS_MODULE_SYNCHRONIZATION_MATRIX.md)
+- [Role-based browser evidence](../audit/ROLE_BASED_FUNCTIONAL_TEST_REPORT.md)
+- [End-to-end journey evidence and remaining acceptance](../audit/END_TO_END_BROWSER_TEST_REPORT.md)
+
+| Check | Result |
+| --- | --- |
+| Named page routes | 21, plus root redirect and wildcard fallback |
+| Nested tabs and view buttons | 13 declarations across equipment, notifications and maintenance. Three equipment tabs were exercised in the local action flow. |
+| Control counts | The source-generated inventory records baseline and current declaration counts. Initial functional, broken and partial counts remain unclassified where no baseline interaction ran. |
+| Defect groups repaired | 14 source-traced groups in the defect register. A group may cover multiple controls. |
+| Backend changes | Session CSRF bootstrap, scope-safe dashboard availability filtering, equipment status version enforcement and dedicated decommission routing. |
+| Frontend regression | 17 passing tests. |
+| Backend and PostgreSQL regression | 545 passing tests in 59 files, with all 15 migrations applied to an isolated PostgreSQL 19 database. |
+| Builds and type checks | Vite production build and backend Vercel TypeScript build passed. Vite reports a bundle-size warning. |
+| Local browser | 114 protected route checks across six roles, 14 intended route denials, no browser exceptions and no unexpected API errors in the role run. Five local action checks passed. |
+| Review Neon | 14 integrity checks returned zero violations, including overlapping reservations, locations, baselines and orphans. The strict check covered 56 foreign keys with zero orphan failures. |
+| Hosted baseline | Route sweep completed for Administrator, Director, Project Manager and Site Supervisor. Connectivity interrupted Maintenance Engineer and Management coverage. |
+| Canonical review deployment | Existing review deployment continues to serve [astrak-review.vercel.app](https://astrak-review.vercel.app). Promotion requires the outstanding candidate acceptance documented in the journey report. |
+
+
+
 **Date:** 2026-12-10  
 **Working Baseline Commit:** `df0259f`  
 **Recovery Tag:** `astrak-working-deployment-baseline`  

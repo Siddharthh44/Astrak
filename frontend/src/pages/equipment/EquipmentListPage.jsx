@@ -2,11 +2,13 @@ import { AttachmentPanel } from '../../components/ui/AttachmentPanel';
 import { EquipmentOperations } from './EquipmentOperations';
 import React, { useState, useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { NavLink } from 'react-router-dom';
+import { NavLink, useSearchParams } from 'react-router-dom';
+import { apiClient } from '../../api/client';
 import { equipmentApi } from '../../api/equipment.api';
 import { StatusBadge } from '../../components/ui/StatusBadge';
 import { MaintenanceAlert } from '../../components/ui/MaintenanceAlert';
-import { EQUIPMENT_STATUS, EQUIPMENT_STATUS_LABELS } from '../../utils/constants';
+import { EQUIPMENT_STATUS_LABELS } from '../../utils/constants';
+import { useScopedOptions } from '../../api/scoped-options';
 import { getMaintenanceDisplay } from '../../utils/maintenanceCalc';
 import { Search, Filter, Plus, Clock, Wrench, RefreshCw, AlertCircle, Pencil } from 'lucide-react';
 import { useAuth } from '../../auth/useAuth';
@@ -16,22 +18,53 @@ export function EquipmentListPage() {
   const { hasPermission } = useAuth();
   const [searchTerm, setSearchTerm] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
-  const [selectedStatus, setSelectedStatus] = useState('');
+  const [params, setParams] = useSearchParams();
+  const selectedStatus = Object.hasOwn(EQUIPMENT_STATUS_LABELS, params.get('status')) ? params.get('status') : '';
+  const availableToday = params.get('availability') === 'today';
+  const [projectId, setProjectId] = useState(params.get('projectId') || '');
+  const [siteId, setSiteId] = useState(params.get('siteId') || '');
+  const [categoryId, setCategoryId] = useState('');
+  const [sort, setSort] = useState('equipmentCode');
+  const [order, setOrder] = useState('asc');
+  const [page, setPage] = useState(1);
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [formError, setFormError] = useState(null);
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState({ equipmentCode: '', name: '', type: '', specifications: '{}', currentStatus: 'AVAILABLE', currentProjectId: '', currentSiteId: '', maintenanceIntervalHours: '250' });
   const [editingId, setEditingId] = useState(null);
+  const projects = useScopedOptions('scoped-projects', hasPermission(PERMISSIONS.PROJECTS_READ));
+  const sites = useScopedOptions('scoped-sites', hasPermission(PERMISSIONS.SITES_READ));
+  const projectNames = new Map(projects.data?.map(({ id, name }) => [id, name]));
+  const siteNames = new Map(sites.data?.map(({ id, name }) => [id, name]));
+  const categories = useQuery({
+    queryKey: ['categories'],
+    queryFn: () => apiClient.get('/equipment-categories', { params: { pageSize: 100 } }),
+  });
 
   useEffect(() => {
-    const timer = setTimeout(() => setDebouncedSearch(searchTerm), 300);
+    const timer = setTimeout(() => {
+      setPage(1);
+      setDebouncedSearch(searchTerm);
+    }, 300);
     return () => clearTimeout(timer);
   }, [searchTerm]);
   const { data, isFetching: loading, error: queryError, refetch: fetchEquipment } = useQuery({
-    queryKey: ['equipment', 'list', debouncedSearch, selectedStatus],
-    queryFn: () => equipmentApi.getEquipmentList({ q: debouncedSearch || undefined, status: selectedStatus || undefined, page: 1, pageSize: 25 }),
+    queryKey: ['equipment', 'list', debouncedSearch, selectedStatus, availableToday, projectId, siteId, categoryId, sort, order, page],
+    queryFn: () => equipmentApi.getEquipmentList({
+      q: debouncedSearch || undefined,
+      status: selectedStatus || undefined,
+      availableToday: availableToday ? 'true' : undefined,
+      projectId: projectId || undefined,
+      siteId: projectId && siteId ? siteId : undefined,
+      categoryId: categoryId || undefined,
+      sort, order, page, pageSize: 25,
+    }),
   });
   const equipmentList = data?.data?.data || [];
+  const totalPages = Math.max(data?.data?.meta?.totalPages || 0, 1);
+  useEffect(() => {
+    if (data && page > totalPages) setPage(totalPages);
+  }, [data, page, totalPages]);
   const error = queryError && (queryError.response?.data?.error?.message || queryError.message || 'Failed to load equipment list');
 
   const handleCreate = async (event) => {
@@ -65,7 +98,6 @@ export function EquipmentListPage() {
       setShowCreateForm(false);
       setEditingId(null);
       setForm({ equipmentCode: '', name: '', type: '', specifications: '{}', currentStatus: 'AVAILABLE', currentProjectId: '', currentSiteId: '', maintenanceIntervalHours: '250' });
-      fetchEquipment();
     } catch (err) {
       setFormError(err.response?.data?.error?.message || err.message || 'Failed to create equipment');
     } finally {
@@ -106,14 +138,14 @@ export function EquipmentListPage() {
             <RefreshCw size={14} className={loading ? 'spin' : ''} />
             <span>Refresh</span>
           </button>
-          <NavLink to="/operating-hours" className="btn btn-secondary btn-sm">
+          {hasPermission(PERMISSIONS.READINGS_READ) && <NavLink to="/operating-hours" className="btn btn-secondary btn-sm">
             <Clock size={14} />
             <span>Operating Hours</span>
-          </NavLink>
-          <NavLink to="/maintenance" className="btn btn-primary btn-sm">
+          </NavLink>}
+          {hasPermission(PERMISSIONS.MAINTENANCE_READ) && <NavLink to="/maintenance" className="btn btn-primary btn-sm">
             <Wrench size={14} />
             <span>250h Maintenance</span>
-          </NavLink>
+          </NavLink>}
         </div>
       </div>
 
@@ -162,7 +194,14 @@ export function EquipmentListPage() {
             <Filter size={16} style={{ color: 'var(--color-text-muted)' }} />
             <select
               value={selectedStatus}
-              onChange={(e) => setSelectedStatus(e.target.value)}
+              aria-label="Operational status"
+              onChange={(e) => {
+                const next = new URLSearchParams(params);
+                if (e.target.value) next.set('status', e.target.value);
+                else next.delete('status');
+                setParams(next);
+                setPage(1);
+              }}
               style={{
                 padding: '0.5rem 0.75rem',
                 borderRadius: 'var(--radius-md)',
@@ -180,6 +219,32 @@ export function EquipmentListPage() {
               ))}
             </select>
           </div>
+          <label>Project <select value={projectId} onChange={e => { setProjectId(e.target.value); setSiteId(''); setPage(1); }}>
+            <option value="">All projects</option>
+            {projects.data?.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
+          </select></label>
+          <label>Site <select value={siteId} disabled={!projectId} onChange={e => { setSiteId(e.target.value); setPage(1); }}>
+            <option value="">All sites</option>
+            {sites.data?.filter(site => site.projectId === projectId).map(site => <option key={site.id} value={site.id}>{site.name}</option>)}
+          </select></label>
+          <label>Category <select value={categoryId} onChange={e => { setCategoryId(e.target.value); setPage(1); }}>
+            <option value="">All categories</option>
+            {categories.data?.data?.data?.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}
+          </select></label>
+          <label>Sort by <select value={sort} onChange={e => { setSort(e.target.value); setPage(1); }}>
+            <option value="equipmentCode">Equipment code</option><option value="name">Name</option>
+            <option value="currentStatus">Status</option><option value="updatedAt">Last update</option>
+          </select></label>
+          <label>Order <select value={order} onChange={e => { setOrder(e.target.value); setPage(1); }}>
+            <option value="asc">Ascending</option><option value="desc">Descending</option>
+          </select></label>
+          <label><input type="checkbox" checked={availableToday} onChange={e => {
+            const next = new URLSearchParams(params);
+            if (e.target.checked) next.set('availability', 'today');
+            else next.delete('availability');
+            setParams(next);
+            setPage(1);
+          }} /> Available today</label>
         </div>
       </div>
 
@@ -224,9 +289,9 @@ export function EquipmentListPage() {
                       <div style={{ fontWeight: 600 }}>{eq.name}</div>
                     </td>
                     <td>
-                      <div>{eq.currentSiteId ? `Site: ${eq.currentSiteId}` : 'Site not assigned'}</div>
+                      <div>{eq.currentSiteId ? siteNames.get(eq.currentSiteId) || 'Assigned site' : 'Site not assigned'}</div>
                       <span style={{ fontSize: '0.7rem', color: 'var(--color-text-muted)' }}>
-                        {eq.currentProjectId ? `Project: ${eq.currentProjectId}` : 'Project not assigned'}
+                        {eq.currentProjectId ? projectNames.get(eq.currentProjectId) || 'Assigned project' : 'Project not assigned'}
                       </span>
                     </td>
                     <td>
@@ -265,29 +330,29 @@ export function EquipmentListPage() {
                             <span>Edit</span>
                           </button>
                         )}
-                        <NavLink
+                        {hasPermission(PERMISSIONS.ALLOCATIONS_READ) && <NavLink
                           to={`/allocations?equipmentId=${eq.id}`}
                           className="btn btn-secondary btn-sm"
                           title="View allocation history"
-                        >Allocation history</NavLink>
-                        <NavLink
-                          to="/operating-hours"
+                        >Allocation history</NavLink>}
+                        {hasPermission(PERMISSIONS.READINGS_READ) && <NavLink
+                          to={`/operating-hours?equipmentId=${eq.id}`}
                           className="btn btn-secondary btn-sm"
                           title="View and submit operating hours"
                           style={{ padding: '0.25rem 0.5rem', fontSize: '0.75rem' }}
                         >
                           <Clock size={12} />
                           <span>Hours</span>
-                        </NavLink>
-                        <NavLink
-                          to="/maintenance"
+                        </NavLink>}
+                        {hasPermission(PERMISSIONS.MAINTENANCE_READ) && <NavLink
+                          to={`/maintenance?equipmentId=${eq.id}`}
                           className="btn btn-primary btn-sm"
                           title="View work orders & 250h threshold"
                           style={{ padding: '0.25rem 0.5rem', fontSize: '0.75rem' }}
                         >
                           <Wrench size={12} />
                           <span>PM</span>
-                        </NavLink>
+                        </NavLink>}
                       </div>
                     </td>
                   </tr>
@@ -297,6 +362,11 @@ export function EquipmentListPage() {
           </tbody>
         </table>
       </div>
+      <nav aria-label="Equipment pages">
+        <button type="button" className="btn btn-secondary btn-sm" disabled={loading || page <= 1} onClick={() => setPage(page - 1)}>Previous</button>
+        {' '}Page {page} of {totalPages}{' '}
+        <button type="button" className="btn btn-secondary btn-sm" disabled={loading || page >= totalPages} onClick={() => setPage(page + 1)}>Next</button>
+      </nav>
 
       {showCreateForm && (
         <div className="card" style={{ marginTop: '1.25rem', padding: '1.25rem' }}>
@@ -313,8 +383,17 @@ export function EquipmentListPage() {
             {!editingId && <select value={form.currentStatus} onChange={(e) => setForm({ ...form, currentStatus: e.target.value })}>
               {Object.entries(EQUIPMENT_STATUS_LABELS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
             </select>}
-            <input placeholder="Project ID (optional)" value={form.currentProjectId} onChange={(e) => setForm({ ...form, currentProjectId: e.target.value })} />
-            <input placeholder="Site ID (optional)" value={form.currentSiteId} onChange={(e) => setForm({ ...form, currentSiteId: e.target.value })} />
+            <label>Project <select value={form.currentProjectId} disabled={projects.isPending} onChange={(e) => setForm({ ...form, currentProjectId: e.target.value, currentSiteId: '' })}>
+              <option value="">No project</option>
+              {form.currentProjectId && !projectNames.has(form.currentProjectId) && <option value={form.currentProjectId}>Current project</option>}
+              {projects.data?.map((project) => <option key={project.id} value={project.id}>{project.code} — {project.name}</option>)}
+            </select></label>
+            <label>Site <select value={form.currentSiteId} disabled={!form.currentProjectId || sites.isPending} onChange={(e) => setForm({ ...form, currentSiteId: e.target.value })}>
+              <option value="">No site</option>
+              {form.currentSiteId && !siteNames.has(form.currentSiteId) && <option value={form.currentSiteId}>Current site</option>}
+              {sites.data?.filter((site) => site.projectId === form.currentProjectId).map((site) => <option key={site.id} value={site.id}>{site.code} — {site.name}</option>)}
+            </select></label>
+            {(projects.error || sites.error) && <p role="alert">Could not load location options.</p>}
             {!editingId && <input type="number" min="0.01" step="0.01" placeholder="Maintenance interval (hours)" value={form.maintenanceIntervalHours} onChange={(e) => setForm({ ...form, maintenanceIntervalHours: e.target.value })} />}
             <button className="btn btn-primary" type="submit" disabled={saving}>{saving ? 'Saving...' : 'Save Equipment'}</button>
           </form>

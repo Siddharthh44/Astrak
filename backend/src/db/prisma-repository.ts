@@ -9,7 +9,7 @@ import { PERMISSION_KEYS, effectivePermissions } from '../auth/policy.js';
 import { ApiError, conflict, notFound, forbidden } from '../http/errors.js';
 import { calculateMaintenanceSummary } from '../readings/maintenance.js';
 import { enqueueMaintenanceAlert } from '../notifications/outbox.js';
-import { resolveMaintenanceSchedule, resolveMaintenanceSchedules } from '../maintenance/schedule.js';
+import { businessDate, resolveMaintenanceSchedule, resolveMaintenanceSchedules } from '../maintenance/schedule.js';
 
 const projectFields = { id: true, code: true, name: true, description: true, location: true, startDate: true, expectedEndDate: true, status: true, remarks: true, createdAt: true, updatedAt: true, users: { select: { userId: true, user: { select: { role: true } } } } } as const;
 function userRow(user: any): SessionUser {
@@ -61,6 +61,14 @@ function isSerializationConflict(error: unknown): boolean {
 }
 
 const equipmentSortFields = new Set(['equipmentCode', 'name', 'currentStatus', 'createdAt', 'updatedAt']);
+const currentReservation = (date: Date): Prisma.AllocationWhereInput => ({
+  status: { in: ['APPROVED', 'SCHEDULED', 'DISPATCHED', 'DEPLOYED', 'RELEASE_REQUESTED'] },
+  OR: [{ expectedReleaseDate: null }, { expectedReleaseDate: { gte: date } }],
+});
+const currentSafetyHold: Prisma.WorkOrderWhereInput = {
+  safetyHold: true,
+  status: { in: ['OPEN', 'SCHEDULED', 'IN_PROGRESS', 'AWAITING_PARTS', 'AWAITING_VERIFICATION'] },
+};
 
 function equipmentScopeWhere(actor: { role: HumanRole; projectIds: string[]; siteIds: string[] }): Prisma.EquipmentWhereInput {
   if (actor.role === 'ADMINISTRATOR' || actor.role === 'PROJECT_DIRECTOR') return {};
@@ -208,11 +216,24 @@ export class PrismaAstrakRepository implements AstrakRepository {
     if (filters.categoryId) AND.push({ categoryId: filters.categoryId });
     if (filters.projectId) AND.push({ currentProjectId: filters.projectId });
     if (filters.siteId) AND.push({ currentSiteId: filters.siteId });
+    if (filters.availableToday) {
+      const date = new Date(`${businessDate()}T00:00:00.000Z`);
+      const reservations = await this.db.allocation.findMany({
+        where: { ...currentReservation(date), plannedDeploymentDate: { lte: date } },
+        select: { equipmentId: true },
+        distinct: ['equipmentId'],
+      });
+      AND.push({
+        currentStatus: 'AVAILABLE',
+        id: { notIn: reservations.map(row => row.equipmentId) },
+        workOrders: { none: currentSafetyHold },
+      });
+    }
     // Note: availableFrom/availableThrough date filtering for availability requires complex
     // join logic and is handled by the dedicated availability endpoint
     const where: Prisma.EquipmentWhereInput = { AND };
     const [rows, total] = await this.db.$transaction([
-      this.db.equipment.findMany({ where, orderBy: { [sort]: order } as Prisma.EquipmentOrderByWithRelationInput, skip: (page - 1) * pageSize, take: pageSize }),
+      this.db.equipment.findMany({ where, orderBy: [{ [sort]: order } as Prisma.EquipmentOrderByWithRelationInput, { id: 'asc' }], skip: (page - 1) * pageSize, take: pageSize }),
       this.db.equipment.count({ where }),
     ]);
     const schedules = await resolveMaintenanceSchedules(this.db, rows);
@@ -721,11 +742,11 @@ export class PrismaAstrakRepository implements AstrakRepository {
   async getDashboard(actor: Actor): Promise<any> {
     const rows = await this.db.equipment.findMany({ where: equipmentScopeWhere(actor) });
     const totalEquipment = rows.length;
-    const todayText = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+    const todayText = businessDate();
     const today = new Date(`${todayText}T00:00:00.000Z`);
     const [reservations, holds, pendingAllocations] = await Promise.all([
-      this.db.allocation.findMany({ where: { equipmentId: { in: rows.map(r => r.id) }, status: { in: ['APPROVED','SCHEDULED','DISPATCHED','DEPLOYED','RELEASE_REQUESTED'] }, OR: [{ expectedReleaseDate: null }, { expectedReleaseDate: { gte: today } }] } }),
-      this.db.workOrder.findMany({ where: { equipmentId: { in: rows.map(r => r.id) }, safetyHold: true, status: { in: ['OPEN','SCHEDULED','IN_PROGRESS','AWAITING_PARTS','AWAITING_VERIFICATION'] } }, select: { equipmentId: true } }),
+      this.db.allocation.findMany({ where: { ...currentReservation(today), equipmentId: { in: rows.map(r => r.id) } } }),
+      this.db.workOrder.findMany({ where: { ...currentSafetyHold, equipmentId: { in: rows.map(r => r.id) } }, select: { equipmentId: true } }),
       this.db.allocation.count({ where: { status: { in: ['SUBMITTED','UNDER_REVIEW'] }, ...(actor.role === 'ADMINISTRATOR' ? {} : { projectId: { in: actor.projectIds }, ...(actor.role==='SITE_SUPERVISOR'?{siteId:{in:actor.siteIds}}:actor.siteIds.length ? { OR: [{ siteId: null }, { siteId: { in: actor.siteIds } }] } : {}) }) } }),
     ]);
     const heldIds = new Set(holds.map(h => h.equipmentId));
@@ -829,6 +850,10 @@ export class PrismaAstrakRepository implements AstrakRepository {
         });
         if (!equipment) throw notFound();
 
+        if (equipment.updatedAt.getTime() !== input.expectedVersion) {
+          throw new ApiError(409, 'STALE_VERSION', 'Equipment changed. Reload it before updating the status.');
+        }
+
         if (equipment.currentStatus !== input.toStatus && !this.isValidStatusTransition(equipment.currentStatus, input.toStatus)) {
           throw new ApiError(409, 'INVALID_TRANSITION', `Cannot transition from ${equipment.currentStatus} to ${input.toStatus}.`);
         }
@@ -866,12 +891,12 @@ export class PrismaAstrakRepository implements AstrakRepository {
           throw new ApiError(409, 'LIFECYCLE_REQUIRED', 'Equipment is in an active allocation lifecycle. Use allocation endpoints.');
         }
 
-        const updated = await tx.equipment.update({
-          where: { id: equipmentId },
-          data: {
-            currentStatus: input.toStatus,
-          },
+        const changed = await tx.equipment.updateMany({
+          where: { id: equipmentId, updatedAt: equipment.updatedAt },
+          data: { currentStatus: input.toStatus, updatedAt: new Date(Math.max(Date.now(), input.expectedVersion + 1)) },
         });
+        if (changed.count !== 1) throw new ApiError(409, 'STALE_VERSION', 'Equipment changed. Reload it before updating the status.');
+        const updated = await tx.equipment.findUniqueOrThrow({ where: { id: equipmentId } });
 
         await tx.auditEvent.create({
           data: {

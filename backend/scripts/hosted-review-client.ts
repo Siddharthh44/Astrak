@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import type { DemoAccount } from './review-fixtures.js';
 
-export const hostedOrigin = 'https://astrak-review.vercel.app';
+const destination = new URL(process.env.ASTRAK_REVIEW_ORIGIN || 'https://astrak-review.vercel.app');
+if (destination.protocol !== 'https:' || destination.port || destination.pathname !== '/' || destination.search || destination.hash ||
+    destination.username || destination.password ||
+    !/^astrak-review(?:-[a-z0-9]+-siddharth-mugadur-s-projects)?\.vercel\.app$/.test(destination.hostname)) {
+  throw new Error('Use an Astrak review deployment origin.');
+}
+export const hostedOrigin = destination.origin;
 const api = `${hostedOrigin}/api/v1`;
 
 export async function hostedRequest(path: string, options: RequestInit = {}) {

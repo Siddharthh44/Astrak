@@ -76,7 +76,6 @@ export function MovementListPage() {
       setProjectId('');
       setSiteId('');
       setShowCreate(false);
-      refresh();
     },
   });
 
@@ -89,9 +88,8 @@ export function MovementListPage() {
     onSuccess: () => {
       setCancelTarget(null);
       setCancelReason('');
-      refresh();
     },
-    onError: refresh,
+    onError: (error) => { if (error.response?.status === 409) refresh(); },
   });
 
   const formatLoc = (loc) => {

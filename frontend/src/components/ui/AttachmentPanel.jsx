@@ -1,15 +1,28 @@
-import React, { useState } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import React, { useRef, useState } from 'react';
+import { useQuery, useMutation } from '@tanstack/react-query';
 import { apiClient } from '../../api/client';
+import { useScopedOptions } from '../../api/scoped-options';
 import { useAuth } from '../../auth/useAuth';
+
+const owners = {
+  EQUIPMENT: { label: 'Equipment', resource: 'scoped-equipment', permission: 'equipment.read', display: row => `${row.equipmentCode} — ${row.name}` },
+  WORK_ORDER: { label: 'Work order', resource: 'scoped-work-orders', permission: 'maintenance.read', display: row => `${row.reason} (${row.status})` },
+  BREAKDOWN: { label: 'Breakdown', resource: 'scoped-breakdowns', permission: 'repairs.read', display: row => row.description || row.status },
+  MOVEMENT: { label: 'Movement', resource: 'scoped-movements', permission: 'movements.read', display: row => row.reason },
+  REQUIREMENT: { label: 'Requirement', resource: 'scoped-requirements', permission: 'requirements.read', display: row => `${row.equipmentType} — ${row.justification}` },
+};
 
 export function AttachmentPanel() {
   const { hasPermission } = useAuth();
-  const qc = useQueryClient();
-  const [type, setType] = useState('EQUIPMENT');
+  const ownerTypes = Object.keys(owners).filter(key => hasPermission(owners[key].permission));
+  const [selection, setType] = useState('');
+  const type = ownerTypes.includes(selection) ? selection : ownerTypes[0];
   const [ownerId, setOwner] = useState('');
   const [file, setFile] = useState(null);
   const [message, setMessage] = useState('');
+  const fileInput = useRef(null);
+  const canUpload = hasPermission('attachments.upload') && !!type;
+  const options = useScopedOptions(owners[type]?.resource, canUpload);
 
   const list = useQuery({
     queryKey: ['attachments', 'list'],
@@ -26,14 +39,15 @@ export function AttachmentPanel() {
       return apiClient.post('/attachments', data, { headers: { 'Content-Type': undefined } });
     },
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['attachments', 'list'] });
       setFile(null);
+      if (fileInput.current) fileInput.current.value = '';
       setMessage('Uploaded to quarantine.');
     },
     onError: (e) => setMessage(e.response?.data?.error?.message || 'Upload unavailable.'),
   });
 
   const items = list.data?.data?.data || [];
+  const hasSelectedOwner = options.data?.some(owner => owner.id === ownerId);
 
   const downloadFile = async (item) => {
     try {
@@ -51,6 +65,8 @@ export function AttachmentPanel() {
     }
   };
 
+  if (!canUpload && !hasPermission('attachments.read')) return <p role="alert">Attachment access is unavailable for this role.</p>;
+
   return (
     <section className="card" style={{ padding: '1.5rem' }}>
       <h2>Attachments</h2>
@@ -58,32 +74,39 @@ export function AttachmentPanel() {
         Uploads are quarantined. Downloads require a CLEAN scan and current access to the parent record.
       </p>
 
-      {hasPermission('attachments.upload') && (
+      {canUpload && (
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            upload.mutate();
+            if (hasSelectedOwner && file && !upload.isPending) {
+              setMessage('');
+              upload.mutate();
+            }
           }}
           style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', alignItems: 'flex-end', marginBottom: '1.5rem' }}
         >
           <label style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
             Owner type
-            <select value={type} onChange={(e) => setType(e.target.value)}>
-              {['EQUIPMENT', 'WORK_ORDER', 'BREAKDOWN', 'MOVEMENT', 'REQUIREMENT'].map((x) => (
-                <option key={x} value={x}>{x}</option>
+            <select value={type} disabled={upload.isPending} onChange={(e) => { setType(e.target.value); setOwner(''); }}>
+              {ownerTypes.map((x) => (
+                <option key={x} value={x}>{owners[x].label}</option>
               ))}
             </select>
           </label>
           <label style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
-            Owner ID
-            <input required value={ownerId} onChange={(e) => setOwner(e.target.value)} placeholder="UUID" />
+            Owner record
+            <select required value={ownerId} disabled={options.isPending || upload.isPending} onChange={(e) => setOwner(e.target.value)}>
+              <option value="">Select {owners[type].label.toLowerCase()}</option>
+              {options.data?.map(owner => <option key={owner.id} value={owner.id}>{owners[type].display(owner)}</option>)}
+            </select>
           </label>
-          <input required type="file" accept=".pdf,.png,.jpg,.jpeg,.csv" onChange={(e) => setFile(e.target.files[0])} />
-          <button className="btn btn-primary" disabled={!file || upload.isPending}>
+          <label>File <input ref={fileInput} required type="file" accept=".pdf,.png,.jpg,.jpeg,.csv" disabled={upload.isPending} onChange={(e) => setFile(e.target.files[0] || null)} /></label>
+          <button className="btn btn-primary" disabled={!hasSelectedOwner || !file || upload.isPending}>
             {upload.isPending ? 'Uploading…' : 'Upload'}
           </button>
         </form>
       )}
+      {options.error && <p role="alert">Unable to load attachment owner records.</p>}
 
       {message && <p role="status" style={{ marginBottom: '1rem' }}>{message}</p>}
 

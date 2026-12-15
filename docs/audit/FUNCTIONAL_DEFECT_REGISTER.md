@@ -1,0 +1,22 @@
+# Functional defect register
+
+The rows record specific defects or missing behavior found by source tracing and resolved in this change. They are grouped by cause because one shared fix can affect many JSX declarations.
+
+| ID | Module | Before | After | Evidence |
+| --- | --- | --- | --- | --- |
+| F01 | Authentication | A session bootstrap rotated the CSRF hash and invalidated sibling tabs. A delayed unauthorized response could clear a newer session. | CSRF is stable for one opaque session, existing sessions upgrade on bootstrap, and 401 handling checks the request's session snapshot. | Foundation regression and browser profile flow |
+| F02 | Authorization | A permission-denied button depended on history, which could be empty or point outside Astrak. Allocation row actions also missed effective permission checks. | Denial links to the dashboard. Review and draft actions require effective permission as well as role and record state. | Local browser denial and backend permission tests |
+| F03 | Equipment | Master stopped after the first page, exposed raw location IDs and had no project, site, category or order filter. Hours and PM links ignored their asset. | Scope-derived filters, paged results, stable sort and asset-specific links. | Browser and frontend tests |
+| F04 | Equipment status | The detail drawer had no lifecycle controls. The generic transition path accepted decommission and the PostgreSQL implementation ignored the expected version. | Status changes use the current snapshot timestamp with a conditional write. Decommission uses its dedicated endpoint and confirmation control. | Foundation regression, backend type check |
+| F05 | Dashboard | Available Now had no filtered drill-down. | It opens equipment filtered using the same business date, reservation states and safety holds as the metric. | Browser compares the filtered total to the dashboard KPI |
+| F06 | Cross-module state | Most mutation handlers refreshed only their current list. Some dependent registries, readings and maintenance used uncached effect state. | Endpoint-to-query invalidation covers dependent consumers, and those readers use shared query state. | Targeted frontend tests and all-role browser route checks |
+| F07 | Attachments | Upload required a pasted owner UUID and left the previous file name in the browser after success. | Named records come from authorized resource routes. A successful upload clears the file input and retains quarantine restrictions. | Source and multipart integration coverage |
+| F08 | Reports | Project and site filters required raw UUIDs, and queued job failures could remain unexplained. | Scoped selectors, date range constraints, correct queued filenames and explicit retry/failure states. | Source, browser export flow and report integration |
+| F09 | Imports | Editing input could leave an earlier job tied to new validation. Worker completion left dependent screens stale. | The UI tracks one active import, separates validation and job status, and refreshes dependent data after completion. | Frontend status tests and PostgreSQL import suite |
+| F10 | Notifications | Equipment, work-order and requirement notification links opened general pages. | Deep links use scoped resource reads and show errors for unavailable resources. | Source and scope tests |
+| F11 | Profile | Saving a name re-bootstrapped the entire route, losing feedback and disrupting other tabs. | Updates the active identity after the server succeeds and keeps the save confirmation on screen. | Browser reload and same-session tab flow |
+| F12 | Administration | User scope forms expected comma-separated UUIDs and overrides required a raw user ID. | Named project/site selectors and a list-bound user selector keep IDs behind the form. | Source and user management regression |
+| F13 | Shared interaction | Table rows depended on pointing devices, and drawers left focus behind the overlay. | Keyboard row activation, drawer focus containment and focus restoration. | Source and local detail browser coverage |
+| F14 | Regression harness | Worker recovery expected PostgreSQL to drop a disconnected transaction's lock at the exact moment the worker process exited. | The test waits for the existing lock-safe worker to claim the job and still checks atomic rollback and single completion. | PostgreSQL 19 rerun |
+
+Open verification items are tracked by journey in the [end-to-end report](END_TO_END_BROWSER_TEST_REPORT.md). The static inventory does not provide a verified initial functional status for every control.
