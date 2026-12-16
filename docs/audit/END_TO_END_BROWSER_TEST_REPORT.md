@@ -40,6 +40,8 @@ The guarded replay scripts are in backend/scripts. From backend, use Node with t
 
 The [control matrix](FRONTEND_INTERACTION_MATRIX.md) classifies tested controls individually. Report, notification and scoped Groq recovery used a controlled browser transport failure followed by live responses. Earlier retry of a broader maintenance query returned 503 and remains open in the defect register.
 
+Scheduler routes append start and completion audit events for authenticated executions. Unit tests cover unauthorized, successful, and sanitized failure records. These events deliberately identify the transport as authenticated HTTP and do not assert that a request came from Vercel Cron. The candidate was not redeployed with this change, and no scheduled execution was observed.
+
 ## Remaining-control release batches
 
 The machine-readable [ledger](FRONTEND_REMAINING_LEDGER.json) preserves the original 166 unresolved IDs and records the new clear-deployed-filter declaration. Run the targeted scripts from backend using the approved review environment and exact staged origin. Replays persist outcomes to an ignored JSON path. Apply an evidence batch with node frontend/test/acceptance-ledger.mjs and the batch path from the repository root.
@@ -58,3 +60,7 @@ The machine-readable [ledger](FRONTEND_REMAINING_LEDGER.json) preserves the orig
 | test-local-attachment-worker.mts | Local persistent worker automatically clears a fresh quarantine upload and writes one audit event |
 
 The full report lists partial journeys and controls still awaiting eligible evidence. [Final acceptance report](../deployment/FINAL_ACCEPTANCE_REPORT.md)
+
+### 15 December guarded replay
+
+The first remaining-control script stopped at the local review-target assertion. The local `DATABASE_URL` names database `astrak`, while the script requires the approved `astrak_review` identity. It stopped before opening a browser or making a database request. Therefore the requirements controls in this attempt remain untested. No remote write was issued. Other hosted batches remain gated until the approved connection can be supplied and verified without exposing its credential.

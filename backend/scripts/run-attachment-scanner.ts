@@ -33,11 +33,11 @@ try {
   while (!shutdown.signal.aborted) {
     try {
       const outcome = await scanNextAttachment({ db, scan, read: (key, signal) => storage.get(key, signal) }, shutdown.signal);
-      if (outcome) console.info({ event: 'attachment_scan', outcome });
+      if (outcome) console.info(JSON.stringify({ event: 'attachment_scan', outcome, at: new Date().toISOString() }));
       await setTimeout(outcome ? 1_000 : 10_000, undefined, { signal: shutdown.signal });
     } catch {
       if (!shutdown.signal.aborted) {
-        console.error('Attachment scan transaction failed. Will retry.');
+        console.error(JSON.stringify({ event: 'attachment_scan_error', category: 'TRANSACTION_RETRY', retry: true, at: new Date().toISOString() }));
         await setTimeout(10_000, undefined, { signal: shutdown.signal }).catch(() => {});
       }
     }

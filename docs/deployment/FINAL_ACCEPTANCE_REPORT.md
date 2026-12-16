@@ -14,6 +14,14 @@
 | Regression | 551 backend tests across 59 files on migrated disposable PostgreSQL with serial file execution, plus 17 frontend tests and a successful build. |
 | Neon integrity | All 15 migrations recorded. Zero violations across 14 checks and zero orphan failures across 56 foreign keys after fixture cleanup. |
 
+### 15 December closure status
+
+The ledger remains at 398 declarations, 301 `PASS_BROWSER`, zero `FAILED`, and 97 `NOT_TESTED`. The exact 97-control batches did not advance in this attempt. The new requirements replay stopped before launching Chromium because `connectReview` found the local `DATABASE_URL` pointed at a database named `astrak`, not the approved `astrak_review`. The separate Vercel production secret is hidden from this workspace, so no hosted mutation was attempted. This does not establish the candidate's deployment database target. The review branch and staged deployment were rechecked, and the canonical alias still resolves to rollback deployment `dpl_ErVCTFC3WkT2nJ8qcNQV3vra8TMH`.
+
+The offline frontend suite passed 17/17 and the production frontend build completed. Serial backend Vitest passed 392 tests across 25 files and skipped 106 tests across 34 files because the approved local PostgreSQL 19 test URL was unavailable. Backend project TypeScript validation and `tsc -p tsconfig.build.json` passed. `npm run build` stopped in `prisma generate` with Windows `EPERM` while replacing the native query engine. Docker is not installed in this workspace, so the new scanner image was not built. The prior 551-test serial PostgreSQL result remains evidence from the previous run, not a result of this closure attempt.
+
+The scanner deployment configuration is now documented in the [hosting runbook](ATTACHMENT_SCANNER_HOSTING_RUNBOOK.md), with a Dockerfile and Compose configuration at `backend/Dockerfile.attachment-scanner` and `backend/attachment-scanner.compose.yaml`. The runbook's database grants are a draft and were not applied or tested under `astrak_review_scanner`. Scheduler routes now append start and completion events to the existing audit log. Unit tests cover authentication, success, failure and sanitized error categories. Vercel's function-invocation query required Observability Plus for the needed historical window, and the recent request log returned no internal worker records. The [fixture manifest](../audit/RELEASE_FIXTURE_MANIFEST.md) records known terminal states from the previous hosted acceptance. No continuous hosted scan, genuine scheduled invocation, Groq credential revocation, new exact-candidate run, functional acceptance, or hosted release acceptance was established by this attempt.
+
 The [machine-readable ledger](../audit/FRONTEND_REMAINING_LEDGER.json) retains the original queue of 166 declarations and identifies each outstanding test context. Legitimate route denials are recorded in the role results and are independent of the control count.
 
 ### Verified changes and workflows

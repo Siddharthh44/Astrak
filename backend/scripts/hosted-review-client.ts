@@ -30,7 +30,7 @@ export async function hostedSession(user: DemoAccount, passwords: Record<string,
   assert.equal(data.user.id, user.id, 'The hosted session must match the verified Neon account');
   assert.equal(data.user.role, user.role);
   const cookie = login.headers.getSetCookie().find(value => value.startsWith('astrak_session='));
-  assert.ok(cookie?.includes('HttpOnly') && cookie.includes('Secure'));
+  assert.ok(cookie && cookie.includes('HttpOnly') && cookie.includes('Secure'));
   const sessionCookie = cookie.split(';')[0];
   let csrfToken: string = data.csrfToken;
   async function call(path: string, { method = 'GET', body, csrf = true }: { method?: string; body?: Record<string, unknown> | FormData; csrf?: boolean } = {}) {

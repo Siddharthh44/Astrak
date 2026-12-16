@@ -37,6 +37,10 @@ Open verification items are tracked by journey in the [end-to-end report](END_TO
 
 The [final acceptance report](../deployment/FINAL_ACCEPTANCE_REPORT.md) records the release decision. The [interaction matrix](FRONTEND_INTERACTION_MATRIX.md) records the open control contexts.
 
+### Closure environment gate
+
+The current workspace database connection names `astrak`; the approved test target for hosted fixture scripts is `astrak_review`. `connectReview` rejected the mismatch before opening a database connection, and the requirement browser did not launch. No product defect or new control outcome was inferred from that attempt. Correct the local connection through the approved secret source, then verify the review project, branch, database and role before resuming mutations. The full group of 97 remaining controls stays in the ledger.
+
 ## Remaining-control release follow-up
 
 | Defect | Disposition | Evidence |

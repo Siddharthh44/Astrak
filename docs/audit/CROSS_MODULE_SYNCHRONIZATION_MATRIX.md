@@ -18,6 +18,7 @@ Successful mutations invalidate the matching query roots. Active views refetch a
 | User, scope and invitation changes | Administration, invitations and dependent scope lookups | Source plus authorization regression |
 | Import job completion | Registry, equipment, hours, maintenance, reports, analytics, dashboard and audit | Frontend job status regression and PostgreSQL worker regression |
 | AI question | History and audit after successful question; the server retrieves live scoped records on each ask | Source plus orchestrator tests |
+| Authenticated scheduled-worker route | Append-only audit start and completion events with worker category, authenticated HTTP source, duration, item count, and bounded error category | Scheduler route unit tests; hosted invocation source still unverified |
 
 Invalidation is local to one browser tab. Other tabs refresh when stale and focused or when their polling interval runs. Outbox delivery and file scanning are asynchronous and remain subject to their worker schedules. Bulk scope lookups fetch API pages sequentially and cancel when the last consumer unmounts.
 
@@ -47,3 +48,7 @@ Dashboard totals after each mutation and the remaining cross-module refresh stat
 | Attachment scanner | The standalone local worker picked up a newly uploaded file, cleared quarantine, and wrote the corresponding audit event. | Guarded loopback PostgreSQL and genuine ClamAV |
 
 The four dashboard drilldowns matched scoped counts on this candidate. Reconciliation after all mutation types, bounded focus refresh in a second tab, and asynchronous notification delivery remain open.
+
+The 15 December closure follow-up added no synchronization evidence. Its guarded browser replay stopped before login because the local connection named `astrak`, so no mutation or downstream read was attempted. Cross-tab, cached-page, independent-session and asynchronous-worker reconciliation remain open.
+
+The scheduler routes now append one `SCHEDULER_EXECUTION_STARTED` and one success or failure event to `audit_events` for each authenticated invocation. The source is recorded as `AUTHENTICATED_HTTP` because the route cannot distinguish Vercel Cron from a direct caller. Unit tests verify that unauthorized calls produce no audit record and that failure records omit underlying error text. No staged execution record was observed in this follow-up.
