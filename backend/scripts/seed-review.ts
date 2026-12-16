@@ -1,10 +1,10 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { connectReview, migrationEvidence } from './review-target.js';
-import { accounts, demoCredentials, equipment, projects, provisionFoundation } from './review-fixtures.js';
+import { accounts, compactDemo, demoCredentials, equipment, historicalReadingsPerAsset, projects, provisionFoundation } from './review-fixtures.js';
 
 if (!process.argv.includes('--execute')) {
   console.log(JSON.stringify({ target: 'Astrak development / astrak_review', projects: projects.length, sites: projects.length * 2,
-    users: accounts.length, equipment: equipment.length, historicalVerifiedReadings: equipment.length * 10,
+    users: accounts.length, equipment: equipment.length, historicalVerifiedReadings: equipment.length * historicalReadingsPerAsset,
     workflows: ['requirements', 'allocations', 'movements', 'maintenance', 'breakdowns', 'notifications'],
     mutation: 'Pass --execute with the approved review connections and a recorded recovery branch.' }, null, 2));
 } else {
@@ -28,8 +28,9 @@ if (!process.argv.includes('--execute')) {
           return populateWorkflows(db, anchor, passwords);
         }, { timeout: 45 * 60_000 });
         await mkdir('tmp', { recursive: true });
-        await writeFile('tmp/astrak-review-scenario-manifest.json', JSON.stringify({ anchor, scenarios }, null, 2));
-        console.log('Review workflow manifest saved to tmp/astrak-review-scenario-manifest.json.');
+        const manifest = compactDemo ? 'tmp/astrak-demo-scenario-manifest.json' : 'tmp/astrak-review-scenario-manifest.json';
+        await writeFile(manifest, JSON.stringify({ anchor, scenarios }, null, 2));
+        console.log(`Review workflow manifest saved to ${manifest}.`);
         const { drainReviewOutbox } = await import('./reconcile-review-notifications.js');
         console.log(`Processed ${await drainReviewOutbox(db)} outbox events through Astrak.`);
       } finally { await db.$disconnect(); }

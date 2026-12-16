@@ -5,7 +5,7 @@ import { createApp } from '../src/app.js';
 import { PrismaAstrakRepository } from '../src/db/prisma-repository.js';
 import { PrismaWorkOrderRepository } from '../src/maintenance/prisma-work-order-repository.js';
 import { assertSchemaCompatible } from '../src/db/readiness.js';
-import { admins, dateFrom, directors, engineers, equipment, management, managers, namespace, projects, supervisors, type DemoAccount } from './review-fixtures.js';
+import { admins, compactDemo, dateFrom, directors, engineers, equipment, management, managerFor, namespace, projects, supervisorFor, type DemoAccount } from './review-fixtures.js';
 
 type Payload = Record<string, unknown>;
 type WorkflowRow = { id: string; status: string; version: number };
@@ -58,7 +58,7 @@ export async function populateWorkflows(db: PrismaClient, anchor: string, passwo
     const { project, sites } = projects[projectIndex];
     const assets = equipment.filter(asset => asset.projectIndex === projectIndex);
     const [manager, director, supervisor, engineer, admin] = await Promise.all([
-      login(managers[projectIndex]), login(directors[projectIndex < 3 ? 0 : 1]), login(supervisors[projectIndex]), login(engineers[projectIndex < 3 ? 0 : 1]),
+      login(managerFor(projectIndex)), login(directors[projectIndex < 3 ? 0 : 1]), login(supervisorFor(projectIndex)), login(engineers[projectIndex < 3 ? 0 : 1]),
       login(admins[projectIndex < 3 ? 0 : 1]),
     ]);
     const day = (offset: number) => dateFrom(anchor, offset).toISOString().slice(0, 10);
@@ -89,7 +89,7 @@ export async function populateWorkflows(db: PrismaClient, anchor: string, passwo
         const reason = reference('ALLOC', asset.index, `Mobilise ${asset.data.equipmentCode} for ${asset.site.name}.`);
         let row: WorkflowRow | undefined = single(await db.allocation.findMany({ where: { equipmentId: asset.data.id, reason }, take: 2 }), reason);
         row ??= await manager('post', '/allocations', { ...scope(asset), requirementId, equipmentId: asset.data.id, plannedDeploymentDate: planned,
-          expectedReleaseDate: end, responsibleUserIds: [managers[projectIndex].id, supervisors[projectIndex].id], reason });
+          expectedReleaseDate: end, responsibleUserIds: [managerFor(projectIndex).id, supervisorFor(projectIndex).id], reason });
         row = await transition(manager, row, 'DRAFT', '/allocations', { action: 'submit', expectedVersion: row.version });
         row = await transition(director, row, 'SUBMITTED', '/allocations', { action: 'review', expectedVersion: row.version, decision: 'APPROVE', reason: 'Plant capacity and scope verified for the demonstration.' });
         if (asset.slot === 7 && projectIndex % 2 === 0) {
@@ -112,6 +112,7 @@ export async function populateWorkflows(db: PrismaClient, anchor: string, passwo
     for (const [index, status] of (['DRAFT', 'SUBMITTED', 'REJECTED'] as const).entries()) {
       heldRequirements.push(await requireAsset(assets[8], `${projectIndex}-extra-${index}`, status, day(18 + index * 14), day(33 + index * 14), 1));
     }
+    if (compactDemo) heldRequirements.push(await requireAsset(assets[9], `${projectIndex}-standby`, 'APPROVED', day(2), day(8), 1));
 
     const movements: string[] = [];
     for (const asset of assets.filter(row => [0, 1, 8, 9].includes(row.slot))) {
@@ -144,7 +145,7 @@ export async function populateWorkflows(db: PrismaClient, anchor: string, passwo
     }
 
     const workOrders: string[] = [], breakdowns: string[] = [];
-    for (const asset of assets.filter(row => [0, 1, 2, 3, 6, 8, 9].includes(row.slot))) {
+    for (const asset of assets.filter(row => (compactDemo ? [0, 1, 2, 3, 6, 8] : [0, 1, 2, 3, 6, 8, 9]).includes(row.slot))) {
       let orderId: string;
       const repair = asset.slot === 0 || asset.slot === 8 || asset.slot === 9;
       const complete = asset.slot === 0 || asset.slot === 1 || asset.slot === 3;
