@@ -3,16 +3,17 @@ import type { Actor } from '../http/types.js';
 import { resolveMaintenanceSchedules } from '../maintenance/schedule.js';
 import { calculateMaintenanceSummary } from '../readings/maintenance.js';
 
-type Filters = { page: number; pageSize: number; from?: string; through?: string; projectId?: string; siteId?: string };
+type ScopeFilters = { from?: string; through?: string; projectId?: string; siteId?: string };
+type Filters = ScopeFilters & { page: number; pageSize: number };
 type Column = { key: string; label: string };
 export type ReportData = { rows: Record<string, unknown>[]; total: number; columns: Column[]; units?: Record<string, string> };
 const column = (key: string, label: string): Column => ({ key, label });
 const restrictedSites = (actor: Actor) => actor.role === 'SITE_SUPERVISOR' || actor.siteIds.length > 0;
-const bounds = (q: Filters) => ({
+const bounds = (q: ScopeFilters) => ({
   ...(q.from ? { gte: new Date(`${q.from}T00:00:00+05:30`) } : {}),
   ...(q.through ? { lt: new Date(new Date(`${q.through}T00:00:00+05:30`).getTime() + 86_400_000) } : {}),
 });
-function scope(actor: Actor, q: Filters, projectKey: string, siteKey: string) {
+function scope(actor: Actor, q: ScopeFilters, projectKey: string, siteKey: string) {
   const clauses: Record<string, unknown>[] = [];
   if (actor.role !== 'ADMINISTRATOR') {
     clauses.push({ [projectKey]: { in: actor.projectIds } });
@@ -27,7 +28,7 @@ function page(q: Filters) { return { skip: (q.page - 1) * q.pageSize, take: q.pa
 export async function verifiedOperatingHoursByAsset(
   db: PrismaClient,
   actor: Actor,
-  filters: Omit<Filters, 'page' | 'pageSize'>,
+  filters: ScopeFilters,
   equipmentIds: string[],
 ) {
   const results = await db.hourReading.groupBy({
