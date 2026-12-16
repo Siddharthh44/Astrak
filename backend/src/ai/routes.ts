@@ -16,7 +16,7 @@ import { PostgresRateLimitStore } from '../http/postgres-rate-limit-store.js';
 const uuid = z.string().uuid();
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value);
 const timestamp = z.string().datetime({ offset: true });
-const assistantRequest = z.object({ question: z.string().trim().min(1).max(4000), projectId: uuid.optional(), siteId: uuid.optional(), conversationId: uuid.nullable().optional() }).strict();
+const assistantRequest = z.object({ question: z.string().trim().min(1).max(4000), projectId: uuid.optional(), siteId: uuid.optional(), conversationId: uuid.nullable().optional(), providerRequired: z.boolean().optional() }).strict();
 const summaryRequest = z.object({
   period: z.object({ from: date, through: date }).strict(),
   projectIds: z.array(uuid).max(20).optional(), siteIds: z.array(uuid).max(20).optional(),
@@ -79,7 +79,7 @@ export function createAIRouter(repository: AstrakRepository, db: PrismaClient, w
     const verificationQueue = /\bwork orders?\b/i.test(question) && /\bverif\w*/i.test(question);
     const maintenanceStatus = /\boverdue\b/i.test(question) && /\b(maintenance|service|assets)\b/i.test(question) ? 'OVERDUE'
       : /\b(approaching|upcoming)\b/i.test(question) && /\b(maintenance|service)\b/i.test(question) ? 'UPCOMING' : undefined;
-    const context = { projectId: input.projectId, siteId: input.siteId, maintenanceStatus };
+    const context = { projectId: input.projectId, siteId: input.siteId, maintenanceStatus, providerRequired: input.providerRequired === true };
     const tools = verificationQueue ? ['maintenance.verification-queue']
       : maintenanceStatus ? ['maintenance.search'] : allowedToolsByTask['operations-assistant'];
     return executeAI(service, 'operations-assistant', question, context, tools, req, res);

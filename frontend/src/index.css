@@ -5,12 +5,12 @@
    ========================================================================== */
 
 :root {
-  /* Brand Primary - Astrak Crimson / Rust Red (inspired by logo) */
-  --color-primary: #991b1b;
-  --color-primary-hover: #7f1d1d;
-  --color-primary-light: #fef2f2;
-  --color-primary-dark: #450a0a;
-  --color-primary-border: #fecaca;
+  /* Primary actions and navigation */
+  --color-primary: #1d4ed8;
+  --color-primary-hover: #1e40af;
+  --color-primary-light: #eff6ff;
+  --color-primary-dark: #172554;
+  --color-primary-border: #bfdbfe;
 
   /* Accent - Warm Amber / Golden Yellow */
   --color-accent: #d97706;
@@ -133,10 +133,10 @@
   --color-text-muted: #6b7280;
   --color-text-inverted: #0f172a;
 
-  --color-primary: #ef4444;
-  --color-primary-hover: #dc2626;
-  --color-primary-light: #450a0a;
-  --color-primary-border: #991b1b;
+  --color-primary: #93c5fd;
+  --color-primary-hover: #bfdbfe;
+  --color-primary-light: #172554;
+  --color-primary-border: #1d4ed8;
 
   --color-accent: #f59e0b;
   --color-accent-hover: #d97706;

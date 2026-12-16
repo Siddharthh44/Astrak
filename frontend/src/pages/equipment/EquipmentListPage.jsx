@@ -16,9 +16,10 @@ import { PERMISSIONS } from '../../auth/permissions';
 
 export function EquipmentListPage() {
   const { hasPermission } = useAuth();
-  const [searchTerm, setSearchTerm] = useState('');
-  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [params, setParams] = useSearchParams();
+  const linkedCode = params.get('q') || '';
+  const [searchTerm, setSearchTerm] = useState(linkedCode);
+  const [debouncedSearch, setDebouncedSearch] = useState(linkedCode);
   const selectedStatus = Object.hasOwn(EQUIPMENT_STATUS_LABELS, params.get('status')) ? params.get('status') : '';
   const availableToday = params.get('availability') === 'today';
   const deployedToday = params.get('deployment') === 'today';
@@ -49,7 +50,8 @@ export function EquipmentListPage() {
     }, 300);
     return () => clearTimeout(timer);
   }, [searchTerm]);
-  const { data, isFetching: loading, error: queryError, refetch: fetchEquipment } = useQuery({
+  useEffect(() => { setSearchTerm(linkedCode); }, [linkedCode]);
+  const { data, isPending: loading, error: queryError, refetch: fetchEquipment } = useQuery({
     queryKey: ['equipment', 'list', debouncedSearch, selectedStatus, availableToday, deployedToday, projectId, siteId, categoryId, sort, order, page],
     queryFn: () => equipmentApi.getEquipmentList({
       q: debouncedSearch || undefined,

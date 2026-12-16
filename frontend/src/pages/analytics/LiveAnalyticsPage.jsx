@@ -7,7 +7,8 @@ import { KpiCard } from '../../components/ui/KpiCard';
 import { DataTable } from '../../components/ui/DataTable';
 import { StatusBadge } from '../../components/ui/StatusBadge';
 import { ErrorState } from '../../components/ui/StateBoxes';
-import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid } from 'recharts';
+import { BarChart, Bar, XAxis, YAxis, CartesianGrid } from 'recharts';
+import { ChartContainer, ChartTooltip, ChartTooltipContent } from '@/components/shadcn/chart';
 import { Clock, Wrench, Truck, AlertTriangle, Info } from 'lucide-react';
 
 function defaultDates() {
@@ -143,15 +144,15 @@ export function LiveAnalyticsPage() {
         <section className="card" style={{ padding: '1.25rem', marginBottom: '1.5rem' }}>
           <h2 style={{ fontSize: '1rem', margin: '0 0 1rem' }}>Verified Operating Hours by Equipment</h2>
           <div style={{ width: '100%', height: 280 }}>
-            <ResponsiveContainer>
-              <BarChart data={chartData} margin={{ top: 10, right: 20, left: 0, bottom: 10 }}>
+            <ChartContainer className="h-full w-full aspect-auto" config={{ hours: { label: 'Verified hours', color: 'var(--color-primary)' } }}>
+              <BarChart accessibilityLayer data={chartData} margin={{ top: 10, right: 20, left: 0, bottom: 10 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
                 <XAxis dataKey="name" tick={{ fontSize: 12 }} />
                 <YAxis tick={{ fontSize: 12 }} />
-                <Tooltip formatter={(val) => [`${val} hrs`, 'Verified Hours']} />
-                <Bar dataKey="hours" fill="#991b1b" radius={[4, 4, 0, 0]} />
+                <ChartTooltip content={<ChartTooltipContent />} />
+                <Bar dataKey="hours" fill="var(--color-hours)" radius={[4, 4, 0, 0]} />
               </BarChart>
-            </ResponsiveContainer>
+            </ChartContainer>
           </div>
         </section>
       )}

@@ -1,40 +1,38 @@
-import React, { useState } from 'react';
+import React, { Suspense, useRef, useState } from 'react';
 import { Outlet } from 'react-router-dom';
+import { RouteLoading } from './RouteLoading';
 import { Sidebar } from './Sidebar';
 import { Topbar } from './Topbar';
+import { Sheet, SheetContent, SheetTitle } from '@/components/shadcn/sheet';
 
 export function AppShell() {
   const [collapsed, setCollapsed] = useState(false);
   const [isMobileOpen, setIsMobileOpen] = useState(false);
+  const menuButton = useRef(null);
 
   return (
     <div className="app-layout">
       <Sidebar
         collapsed={collapsed}
         onToggleCollapse={() => setCollapsed((prev) => !prev)}
-        isMobileOpen={isMobileOpen}
-        onCloseMobile={() => setIsMobileOpen(false)}
       />
 
-      {isMobileOpen && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(0, 0, 0, 0.4)',
-            zIndex: 25,
-          }}
-          onClick={() => setIsMobileOpen(false)}
-        />
-      )}
+      <Sheet open={isMobileOpen} onOpenChange={setIsMobileOpen}>
+        <SheetContent side="left" className="mobile-nav-sheet w-72 gap-0" aria-describedby={undefined}
+          onCloseAutoFocus={(event) => { event.preventDefault(); menuButton.current?.focus(); }}>
+          <SheetTitle className="sr-only">Main navigation</SheetTitle>
+          <Sidebar isMobileOpen onCloseMobile={() => setIsMobileOpen(false)} />
+        </SheetContent>
+      </Sheet>
 
       <div className="app-main">
         <Topbar
-          onToggleMobile={() => setIsMobileOpen((prev) => !prev)}
-          onToggleCollapse={() => setCollapsed((prev) => !prev)}
+          onToggleMobile={() => setIsMobileOpen(true)}
+          menuButton={menuButton}
+          isMobileOpen={isMobileOpen}
         />
         <main className="app-content">
-          <Outlet />
+          <Suspense fallback={<RouteLoading />}><Outlet /></Suspense>
         </main>
       </div>
     </div>

@@ -377,7 +377,7 @@ export class AIService {
 
   async run(request: AIRequest, requestId: string): Promise<AIAnswer> {
     const startedAt = new Date();
-    const deterministicQuery = request.task === 'operations-assistant' ? operationalQuery(request.question) : null;
+    const deterministicQuery = request.task === 'operations-assistant' && request.context?.providerRequired !== true ? operationalQuery(request.question) : null;
     if (deterministicQuery) {
       const config = await this.savedSettings();
       if (config.features[FEATURE_BY_TASK[request.task]] === false) throw new ApiError(503, 'AI_FEATURE_DISABLED', 'This AI capability is disabled by the administrator.');

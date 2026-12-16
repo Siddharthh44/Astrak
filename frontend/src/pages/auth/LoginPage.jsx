@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../../auth/useAuth';
-import logoImg from '../../assets/logo.png';
 import { Lock, Mail, ArrowRight, ShieldCheck, CheckCircle } from 'lucide-react';
 
 export function LoginPage() {
@@ -50,7 +49,7 @@ export function LoginPage() {
         {/* Brand Header */}
         <div style={{ textAlign: 'center', marginBottom: '2rem' }}>
           <img
-            src={logoImg}
+            src="/favicon.svg"
             alt="Astrak"
             style={{
               height: '52px',
@@ -103,6 +102,7 @@ export function LoginPage() {
           <form onSubmit={handleSubmit}>
             <div style={{ marginBottom: '1rem' }}>
               <label
+                htmlFor="login-email"
                 style={{
                   display: 'block',
                   fontSize: '0.8125rem',
@@ -125,7 +125,9 @@ export function LoginPage() {
                   }}
                 />
                 <input
+                  id="login-email"
                   type="email"
+                  autoComplete="username"
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
@@ -145,6 +147,7 @@ export function LoginPage() {
 
             <div style={{ marginBottom: '1.5rem' }}>
               <label
+                htmlFor="login-password"
                 style={{
                   display: 'block',
                   fontSize: '0.8125rem',
@@ -167,7 +170,9 @@ export function LoginPage() {
                   }}
                 />
                 <input
+                  id="login-password"
                   type="password"
+                  autoComplete="current-password"
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}

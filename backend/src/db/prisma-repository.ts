@@ -752,19 +752,39 @@ export class PrismaAstrakRepository implements AstrakRepository {
   }
 
   async getDashboard(actor: Actor): Promise<any> {
-    const rows = await this.db.equipment.findMany({ where: equipmentScopeWhere(actor) });
-    const totalEquipment = rows.length;
+    const scope = equipmentScopeWhere(actor);
     const todayText = businessDate();
     const today = new Date(`${todayText}T00:00:00.000Z`);
-    const [reservations, holds, pendingAllocations] = await Promise.all([
-      this.db.allocation.findMany({ where: { ...currentReservation(today), equipmentId: { in: rows.map(r => r.id) } } }),
-      this.db.workOrder.findMany({ where: { ...currentSafetyHold, equipmentId: { in: rows.map(r => r.id) } }, select: { equipmentId: true } }),
+    const [rows, pendingAllocations] = await Promise.all([
+      this.db.equipment.findMany({
+        where: scope,
+        select: {
+          id: true, equipmentCode: true, name: true, currentStatus: true, currentProjectId: true,
+          currentSiteId: true, latestVerifiedHours: true, lastMaintenanceHours: true, maintenanceIntervalHours: true,
+        },
+      }),
       this.db.allocation.count({ where: { status: { in: ['SUBMITTED','UNDER_REVIEW'] }, ...(actor.role === 'ADMINISTRATOR' ? {} : { projectId: { in: actor.projectIds }, ...(actor.role==='SITE_SUPERVISOR'?{siteId:{in:actor.siteIds}}:actor.siteIds.length ? { OR: [{ siteId: null }, { siteId: { in: actor.siteIds } }] } : {}) }) } }),
     ]);
+    const equipmentId = { in: rows.map((row) => row.id) };
+    const [reservations, holds, schedules] = await Promise.all([
+      this.db.allocation.findMany({
+        where: { ...currentReservation(today), equipmentId },
+        select: { equipmentId: true, status: true, plannedDeploymentDate: true },
+      }),
+      this.db.workOrder.findMany({ where: { ...currentSafetyHold, equipmentId }, select: { equipmentId: true }, distinct: ['equipmentId'] }),
+      resolveMaintenanceSchedules(this.db, rows, todayText),
+    ]);
+    const totalEquipment = rows.length;
     const heldIds = new Set(holds.map(h => h.equipmentId));
+    const reservationsByAsset = new Map<string, typeof reservations>();
+    for (const reservation of reservations) {
+      const existing = reservationsByAsset.get(reservation.equipmentId);
+      if (existing) existing.push(reservation);
+      else reservationsByAsset.set(reservation.equipmentId, [reservation]);
+    }
     const fleet = { available: 0, allocated: 0, deployed: 0, maintenance: 0, unavailable: 0, futureReserved: 0 };
     for (const row of rows) {
-      const relevant = reservations.filter(r => r.equipmentId === row.id);
+      const relevant = reservationsByAsset.get(row.id) ?? [];
       const active = relevant.filter(r => r.plannedDeploymentDate <= today);
       if (relevant.some(r => r.plannedDeploymentDate > today)) fleet.futureReserved++;
       if (heldIds.has(row.id) || ['UNDER_INSPECTION','UNDER_REPAIR','UNDER_PREVENTIVE_MAINTENANCE'].includes(row.currentStatus)) fleet.maintenance++;
@@ -779,7 +799,6 @@ export class PrismaAstrakRepository implements AstrakRepository {
     let upcomingCount = 0;
     const actionableAlerts: any[] = [];
 
-    const schedules = await resolveMaintenanceSchedules(this.db, rows);
     for (const row of rows) {
       const status = row.currentStatus;
       statusBreakdown[status] = (statusBreakdown[status] || 0) + 1;
@@ -839,6 +858,8 @@ export class PrismaAstrakRepository implements AstrakRepository {
       { id: 'deployed-active', title: 'Currently Deployed', value: deployedCount, subtext: 'In use across active sites', trend: totalEquipment > 0 ? `${Math.round((deployedCount / totalEquipment) * 100)}% fleet deployed` : '0%' },
       { id: 'available-pool', title: 'Available Now', value: availableCount, subtext: 'No current reservation or safety hold', trend: `${availableCount} unit ready` },
       { id: 'pm-alerts', title: '250h Preventive Maintenance', value: totalPmAlerts, subtext: `${overdueCount} overdue, ${dueCount} due, ${upcomingCount} upcoming`, trend: totalPmAlerts > 0 ? 'Immediate action required' : 'All clear' },
+      { id: 'idle-fleet', title: 'Assets Marked Idle', value: statusBreakdown.IDLE ?? 0, subtext: 'Current fleet status' },
+      ...(actor.permissions.includes('allocations.read') ? [{ id: 'pending-allocations', title: 'Pending Allocations', value: pendingAllocations, subtext: 'Submitted or under review' }] : []),
     ];
 
     const result: any = {

@@ -2,6 +2,8 @@ import React, { useRef, useState } from 'react';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import { apiClient } from '../../api/client';
 import { useScopedOptions } from '../../api/scoped-options';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/shadcn/table';
+import { StatusBadge } from './StatusBadge';
 import { useAuth } from '../../auth/useAuth';
 
 const owners = {
@@ -118,38 +120,38 @@ export function AttachmentPanel() {
         ) : !items.length ? (
           <p>No attachments found.</p>
         ) : (
-          <table className="table" style={{ width: '100%' }}>
-            <thead>
-              <tr>
-                <th>File Name</th>
-                <th>Owner Type</th>
-                <th>Media Type</th>
-                <th>Size</th>
-                <th>Scan Status</th>
-                <th>Uploaded</th>
-                <th>Action</th>
-              </tr>
-            </thead>
-            <tbody>
+          <Table className="table" style={{ width: '100%' }}>
+            <TableHeader>
+              <TableRow>
+                <TableHead>File Name</TableHead>
+                <TableHead>Owner Type</TableHead>
+                <TableHead>Media Type</TableHead>
+                <TableHead>Size</TableHead>
+                <TableHead>Scan Status</TableHead>
+                <TableHead>Uploaded</TableHead>
+                <TableHead>Action</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {items.map((item) => (
-                <tr key={item.id}>
-                  <td>{item.fileName}</td>
-                  <td>{item.ownerType}</td>
-                  <td>{item.mediaType}</td>
-                  <td>{(item.sizeBytes / 1024).toFixed(1)} KB</td>
-                  <td>{item.scanStatus}</td>
-                  <td>{new Date(item.createdAt).toLocaleDateString()}</td>
-                  <td>
+                <TableRow key={item.id}>
+                  <TableCell>{item.fileName}</TableCell>
+                  <TableCell>{item.ownerType}</TableCell>
+                  <TableCell>{item.mediaType}</TableCell>
+                  <TableCell>{(item.sizeBytes / 1024).toFixed(1)} KB</TableCell>
+                  <TableCell><StatusBadge status={item.scanStatus} /></TableCell>
+                  <TableCell>{new Date(item.createdAt).toLocaleDateString()}</TableCell>
+                  <TableCell>
                     {item.scanStatus === 'CLEAN' ? (
                       <button className="btn btn-secondary" onClick={() => downloadFile(item)}>Download</button>
                     ) : (
                       <span>{item.scanStatus}</span>
                     )}
-                  </td>
-                </tr>
+                  </TableCell>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
+            </TableBody>
+          </Table>
         )
       )}
     </section>

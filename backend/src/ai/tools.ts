@@ -252,38 +252,43 @@ export function createAITools({ repository, db, workOrders }: AIToolDependencies
         const requirementRecord = record('REQUIREMENT', requirement.id, { equipmentType: requirement.equipmentType, categoryId: requirement.categoryId, quantity: requirement.quantity, requiredFrom: requirement.requiredFrom.toISOString().slice(0, 10), requiredThrough: requirement.requiredThrough?.toISOString().slice(0, 10) ?? null, status: requirement.status, requiredCategoryKnown: Boolean(requirement.categoryId), categoryMatchingSupported: true, specificationCriteriaCount: Object.keys((requirement.specifications ?? {}) as Record<string, unknown>).length });
         const through = requirement.requiredThrough ?? (requirement.expectedDurationDays ? new Date(requirement.requiredFrom.getTime() + (requirement.expectedDurationDays - 1) * 86_400_000) : null);
         if (!through) return [requirementRecord];
-        const candidates = await repository.listEquipment(actor, 1, 250, {
-          status: 'AVAILABLE', projectId: requirement.projectId, ...(requirement.siteId ? { siteId: requirement.siteId } : {}),
-          ...(requirement.categoryId ? { categoryId: requirement.categoryId } : {}),
-          ...(requirement.equipmentType ? { type: requirement.equipmentType } : {}),
-        }, 'equipmentCode', 'asc');
+        const [candidates, project, sites] = await Promise.all([
+          repository.listEquipment(actor, 1, 250, {
+            status: 'AVAILABLE', projectId: requirement.projectId, ...(requirement.siteId ? { siteId: requirement.siteId } : {}),
+            ...(requirement.categoryId ? { categoryId: requirement.categoryId } : {}),
+            ...(requirement.equipmentType ? { type: requirement.equipmentType } : {}),
+          }, 'equipmentCode', 'asc'),
+          db.project.findUnique({ where: { id: requirement.projectId }, select: { name: true } }),
+          db.site.findMany({ where: { projectId: requirement.projectId }, select: { id: true, name: true } }),
+        ]);
+        const siteNames = new Map(sites.map((site) => [site.id, site.name]));
         requirementRecord.facts.candidateScanLimit = 250;
         requirementRecord.facts.candidateScanMayBePartial = candidates.total > candidates.rows.length;
-        const scopedCandidates = candidates.rows;
-        const details = scopedCandidates.length ? await db.equipment.findMany({ where: { id: { in: scopedCandidates.map((item) => item.id) } }, select: { id: true, categoryId: true, specifications: true, type: true } }) : [];
-        const detailById = new Map(details.map((item) => [item.id, item]));
-        const matching = scopedCandidates.filter((item) => {
-          const detail = detailById.get(item.id);
-          if (!detail) return false;
-          if (requirement.categoryId && detail.categoryId !== requirement.categoryId) return false;
+        const matching = candidates.rows.filter((item) => {
+          if (item.currentProjectId !== requirement.projectId || (requirement.siteId && item.currentSiteId !== requirement.siteId)) return false;
+          if (requirement.categoryId && item.categoryId !== requirement.categoryId) return false;
           if (requirement.equipmentType && item.type !== requirement.equipmentType) return false;
+          if (['DUE', 'OVERDUE'].includes(item.maintenanceSummary?.alertLevel ?? '')) return false;
           const expected = requirement.specifications as Record<string, unknown> | null;
-          const actual = detail.specifications as Record<string, unknown> | null;
+          const actual = item.specifications as Record<string, unknown> | null;
           return Object.entries(expected ?? {}).every(([key, value]) => (actual ?? {})[key] === value);
         });
         const eligible: ScopedRecord[] = [requirementRecord];
+        const limit = Math.min(args.candidateLimit, typeof context.candidateLimit === 'number' ? context.candidateLimit : 20);
         for (const item of matching) {
           stopIfAborted(signal);
-          if (item.currentProjectId !== requirement.projectId || (requirement.siteId && item.currentSiteId !== requirement.siteId)) continue;
           const availability = await repository.getEquipmentAvailability(actor, item.id, requirement.requiredFrom, through);
           if (!availability.eligible) continue;
           eligible.push(record('EQUIPMENT', item.id, {
-            equipmentCode: item.equipmentCode, name: item.name, categoryId: item.categoryId, type: item.type,
-            projectId: item.currentProjectId, siteId: item.currentSiteId,
+            equipmentCode: item.equipmentCode, name: item.name, type: item.type, status: item.currentStatus,
+            location: siteNames.get(item.currentSiteId ?? '') ?? project?.name ?? null,
+            verifiedHours: item.latestVerifiedHours,
+            remainingServiceHours: item.maintenanceSummary?.hoursUntilNextMaintenance ?? null,
+            maintenanceStatus: item.maintenanceSummary?.alertLevel ?? null,
             availableForRequestedPeriod: true,
             reason: 'Exact recorded category/type/specification match; existing allocation and safety checks passed.',
           }));
-          if (eligible.length - 1 >= args.candidateLimit) break;
+          if (eligible.length - 1 >= limit) break;
         }
         stopIfAborted(signal); return eligible;
       },

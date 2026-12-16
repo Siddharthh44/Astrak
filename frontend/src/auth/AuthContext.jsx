@@ -77,13 +77,13 @@ export function AuthProvider({ children }) {
   const login = useCallback(async (email, password) => {
     setIsLoading(true);
     try {
-      await authApi.login(email.trim(), password);
-      const sessionResponse = await authApi.getSession();
-      const data = sessionResponse.data?.data;
-      if (data?.user) {
+      const response = await authApi.login(email.trim(), password);
+      const userRecord = response.data?.data?.user;
+      if (userRecord) {
+        const data = resolveSessionBootstrap({ user: userRecord, permissions: userRecord.permissions, scope: userRecord });
         clearUserQueryData(queryClient);
         setSessionUnavailable(false);
-      setSessionRetryAfter(0);
+        setSessionRetryAfter(0);
         setUser(data.user);
         setPermissions(data.permissions || []);
         setScope(data.scope || { projectIds: [], siteIds: [] });

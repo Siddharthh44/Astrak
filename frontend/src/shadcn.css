@@ -1,0 +1,64 @@
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+@theme inline {
+  --color-background: var(--color-surface);
+  --color-foreground: var(--color-text-primary);
+  --color-card: var(--color-surface);
+  --color-card-foreground: var(--color-text-primary);
+  --color-muted: var(--color-surface-hover);
+  --color-muted-foreground: var(--color-text-secondary);
+  --color-secondary: var(--color-surface-raised);
+  --color-secondary-foreground: var(--color-text-primary);
+  --color-accent-foreground: var(--color-text-primary);
+  --color-primary-foreground: var(--color-text-inverted);
+  --color-destructive: var(--color-danger);
+  --color-input: var(--color-border);
+  --color-ring: var(--color-primary);
+}
+
+@layer base {
+  [data-slot] {
+    border-style: solid;
+    border-width: 0;
+    border-color: var(--color-border);
+  }
+}
+
+[data-slot="sheet-content"].drawer-panel {
+  z-index: 61;
+}
+
+.table-sort-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.topbar-avatar {
+  background: var(--color-primary);
+  color: var(--color-text-inverted);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.mobile-nav-sheet .app-sidebar {
+  position: static;
+  width: 100%;
+  height: 100%;
+}
+
+@media (max-width: 768px) {
+  .sidebar-desktop {
+    display: none;
+  }
+}

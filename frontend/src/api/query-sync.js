@@ -5,8 +5,7 @@ const equipment = [
 const maintenance = ['maintenance-schedule', 'maintenance-overview', 'maintenance-orders', 'work-order-detail', 'maintenance-summary', 'scoped-work-orders'];
 const allocations = ['allocations', 'equipment-availability', 'equipment-timeline'];
 const requirements = ['requirements', 'requirement-link', 'scoped-requirements'];
-const projects = ['scoped-projects', 'scoped-sites', 'registry', 'allocation-projects', 'allocation-sites', 'allocation-all-sites',
-  'requirements-projects', 'requirements-sites', 'requirements-all-sites', 'movement-projects', 'movement-sites', 'analytics-projects'];
+const projects = ['scoped-projects', 'scoped-sites', 'registry', 'project-options', 'site-options', 'analytics-projects'];
 const operational = ['dashboard', 'analytics', 'reports', 'notifications'];
 const audit = ['audit', 'audit-detail'];
 

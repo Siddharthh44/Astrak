@@ -1,4 +1,5 @@
 import React from 'react';
+import { Badge } from '@/components/shadcn/badge';
 import { EQUIPMENT_STATUS_LABELS } from '../../utils/constants';
 
 const GENERIC_LABELS = {
@@ -75,6 +76,9 @@ const TONE_MAP = {
   UNDER_INSPECTION: 'warning',
   QUARANTINED: 'warning',
   HIGH: 'warning',
+  UPCOMING: 'warning',
+  DUE: 'warning',
+  OVERDUE: 'danger',
 
   UNDER_REPAIR: 'danger',
   REJECTED: 'danger',
@@ -105,9 +109,9 @@ export function StatusBadge({ status }) {
   const label = formatEnumLabel(status);
   const tone = TONE_MAP[status] || 'neutral';
   return (
-    <span className={`status-badge status-badge--${tone} ${status}`} title={label}>
+    <Badge variant="outline" className={`status-badge status-badge--${tone} ${status}`} title={label}>
       <span className="status-badge-dot" />
       {label}
-    </span>
+    </Badge>
   );
 }

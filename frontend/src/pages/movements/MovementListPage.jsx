@@ -32,12 +32,12 @@ export function MovementListPage() {
     enabled: hasPermission('equipment.read'),
   });
   const projects = useQuery({
-    queryKey: ['movement-projects'],
+    queryKey: ['project-options'],
     queryFn: () => apiClient.get('/projects', { params: { pageSize: 100 } }),
     enabled: hasPermission('projects.read'),
   });
   const sites = useQuery({
-    queryKey: ['movement-sites', projectId],
+    queryKey: ['site-options', projectId],
     queryFn: () => apiClient.get('/sites', { params: { pageSize: 100, projectId } }),
     enabled: !!projectId && hasPermission('sites.read'),
   });

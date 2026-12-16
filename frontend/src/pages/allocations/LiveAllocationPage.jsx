@@ -15,10 +15,10 @@ export function LiveAllocationPage() {
   const [filters,setFilters]=useState({status:searchParams.get('status')||'',projectId:searchParams.get('projectId')||'',siteId:searchParams.get('siteId')||'',equipmentId:searchParams.get('equipmentId')||'',q:''}); const [searchText,setSearchText]=useState(''); const [page,setPage]=useState(1); const [siteChoices,setSiteChoices]=useState({});
   const rows=useQuery({queryKey:['allocations',filters,page],queryFn:()=>apiClient.get('/allocations',{params:{page,pageSize:20,...Object.fromEntries(Object.entries(filters).filter(([,v])=>v))}})});
   const selected=useQuery({queryKey:['allocations','detail',selectedId],queryFn:()=>apiClient.get(`/allocations/${encodeURIComponent(selectedId)}`),enabled:!!selectedId});
-  const projects=useQuery({queryKey:['allocation-projects'],queryFn:()=>apiClient.get('/projects',{params:{pageSize:100}})});
-  const sites=useQuery({queryKey:['allocation-sites',form.projectId],queryFn:()=>apiClient.get('/sites',{params:{pageSize:100,projectId:form.projectId}}),enabled:role==='PROJECT_MANAGER'&&!!form.projectId});
+  const projects=useQuery({queryKey:['project-options'],queryFn:()=>apiClient.get('/projects',{params:{pageSize:100}})});
+  const sites=useQuery({queryKey:['site-options',form.projectId],queryFn:()=>apiClient.get('/sites',{params:{pageSize:100,projectId:form.projectId}}),enabled:role==='PROJECT_MANAGER'&&!!form.projectId});
   const equipment=useQuery({queryKey:['allocation-equipment'],queryFn:()=>apiClient.get('/equipment',{params:{pageSize:100}})});
-  const allSites=useQuery({queryKey:['allocation-all-sites'],queryFn:()=>apiClient.get('/sites',{params:{pageSize:100}})});
+  const allSites=useQuery({queryKey:['site-options'],queryFn:()=>apiClient.get('/sites',{params:{pageSize:100}})});
   const refresh=()=>{qc.invalidateQueries({queryKey:['allocations']});qc.invalidateQueries({queryKey:['dashboard']})};
   const send = useMutation({
     mutationFn: async () => {

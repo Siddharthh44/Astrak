@@ -754,6 +754,20 @@ paths:
       responses:
         '200': { description: "Submitted requirement", content: { application/json: { schema: { $ref: '#/components/schemas/RequirementResponse' } } } }
         '409': { $ref: '#/components/responses/Conflict' }
+  /requirements/{requirementId}/cancel:
+    parameters: [{ $ref: '#/components/parameters/RequirementId' }]
+    post:
+      tags: [Requirements and Allocations]
+      operationId: cancelRequirement
+      description: Withdraw a draft or submitted requirement owned by the authenticated requester.
+      x-permissions: [requirements.submit]
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/VersionRequest' } } }
+      responses:
+        '200': { description: 'Cancelled requirement', content: { application/json: { schema: { $ref: '#/components/schemas/RequirementResponse' } } } }
+        '409': { $ref: '#/components/responses/Conflict' }
   /requirements/{requirementId}/review:
     parameters: [{ $ref: '#/components/parameters/RequirementId' }]
     post:
@@ -2233,7 +2247,7 @@ components:
     ExportCreate: { type: object, required: [type, format, filters], properties: { maxRows: { type: integer, minimum: 1, maximum: 25000, description: 'Optional caller-requested row cap; synchronous export threshold is 25,000 result rows. Larger un-capped results are queued asynchronously.' }, type: { $ref: '#/components/schemas/ReportType' }, format: { $ref: '#/components/schemas/ExportFormat' }, filters: { type: object, description: 'Report filters; from and through, when supplied, are inclusive YYYY-MM-DD dates in Asia/Kolkata. Currency values use INR.', properties: { from: { $ref: '#/components/schemas/Date' }, through: { $ref: '#/components/schemas/Date' }, projectId: { $ref: '#/components/schemas/UUID' }, siteId: { $ref: '#/components/schemas/UUID' } }, additionalProperties: true }, columns: { type: array, items: { type: string } } }, additionalProperties: false, example: { type: UTILIZATION, format: XLSX, filters: { from: '2026-09-01', through: '2026-09-30', projectId: 2a47ee69-7c11-4fda-bdc7-d83c305a1520 }, maxRows: 25000 } }
     ExportJob: { type: object, required: [id, type, format, status, createdAt, completedAt, expiresAt, downloadAvailable], properties: { id: { $ref: '#/components/schemas/UUID' }, type: { $ref: '#/components/schemas/ReportType' }, format: { $ref: '#/components/schemas/ExportFormat' }, status: { type: string, enum: [QUEUED, RUNNING, COMPLETED, FAILED, EXPIRED] }, createdAt: { $ref: '#/components/schemas/Timestamp' }, completedAt: { oneOf: [{ $ref: '#/components/schemas/Timestamp' }, { type: 'null' }] }, expiresAt: { oneOf: [{ $ref: '#/components/schemas/Timestamp' }, { type: 'null' }] }, downloadAvailable: { type: boolean }, sizeBytes: { type: [integer, 'null'], minimum: 0, description: 'Actual generated file size; no maximum byte limit is set by policy.' } } }
     ExportJobResponse: { type: object, required: [data, meta], properties: { data: { $ref: '#/components/schemas/ExportJob' }, meta: { $ref: '#/components/schemas/EnvelopeMeta' } } }
-    AssistantRequest: { type: object, required: [question], description: 'conversationId is accepted for client compatibility but no conversation transcript or continuity is stored or sent to providers.', properties: { question: { type: string, minLength: 1, maxLength: 4000 }, projectId: { $ref: '#/components/schemas/UUID' }, siteId: { $ref: '#/components/schemas/UUID' }, conversationId: { oneOf: [{ $ref: '#/components/schemas/UUID' }, { type: 'null' }] } }, additionalProperties: false }
+    AssistantRequest: { type: object, required: [question], description: 'conversationId is accepted for client compatibility but no conversation transcript or continuity is stored or sent to providers.', properties: { providerRequired: { type: boolean, description: Require a configured AI provider for this request. }, question: { type: string, minLength: 1, maxLength: 4000 }, projectId: { $ref: '#/components/schemas/UUID' }, siteId: { $ref: '#/components/schemas/UUID' }, conversationId: { oneOf: [{ $ref: '#/components/schemas/UUID' }, { type: 'null' }] } }, additionalProperties: false }
     SummaryRequest: { type: object, required: [period], properties: { period: { type: object, required: [from, through], properties: { from: { $ref: '#/components/schemas/Date' }, through: { $ref: '#/components/schemas/Date' } }, additionalProperties: false }, projectIds: { type: array, maxItems: 20, items: { $ref: '#/components/schemas/UUID' } }, siteIds: { type: array, maxItems: 20, items: { $ref: '#/components/schemas/UUID' } } }, additionalProperties: false }
     AIAnswer:
       type: object

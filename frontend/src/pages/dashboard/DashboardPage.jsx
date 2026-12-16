@@ -1,4 +1,6 @@
 import React from 'react';
+import { ChartContainer, ChartTooltip, ChartTooltipContent } from '@/components/shadcn/chart';
+import { Card } from '@/components/shadcn/card';
 import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '../../auth/useAuth';
 import { dashboardApi } from '../../api/dashboard.api';
@@ -24,17 +26,17 @@ import {
   FileText,
 } from 'lucide-react';
 import {
-  ResponsiveContainer,
   BarChart,
   Bar,
   XAxis,
   YAxis,
-  Tooltip,
   PieChart,
   Pie,
   Cell,
   CartesianGrid,
 } from 'recharts';
+
+const fleetChart = { value: { label: 'Assets', color: 'var(--color-primary)' } };
 
 const STATUS_COLORS = {
   AVAILABLE: '#065f46',
@@ -95,6 +97,8 @@ export function DashboardPage() {
     'fleet-total': hasPermission('equipment.read') && '/equipment',
     'deployed-active': hasPermission('equipment.read') && '/equipment?deployment=today',
     'available-pool': hasPermission('equipment.read') && '/equipment?availability=today',
+    'idle-fleet': hasPermission('equipment.read') && '/equipment?status=IDLE',
+    'pending-allocations': hasPermission('allocations.read') && '/allocations?status=PENDING_REVIEW',
     'pm-alerts': hasPermission('maintenance.read') && '/maintenance?tab=cycles&alerts=critical',
   };
 
@@ -128,17 +132,17 @@ export function DashboardPage() {
             <Truck size={14} />
             <span>Equipment Master</span>
           </NavLink>
-          <NavLink to="/maintenance" className="btn btn-primary btn-sm">
+          {hasPermission('maintenance.read') && <NavLink to="/maintenance" className="btn btn-primary btn-sm">
             <Clock size={14} />
             <span>250h Preventive Status</span>
-          </NavLink>
+          </NavLink>}
         </div>
       </div>
 
       {/* KPI Cards Grid */}
       <div className="grid-cols-4">
         {dashboardData.kpis?.map((kpi) => (
-          <div key={kpi.id} className="kpi-card" style={{ transition: 'transform 0.15s ease, box-shadow 0.15s ease' }}>
+          <Card key={kpi.id} className="kpi-card gap-0">
             <div className="kpi-title">{drilldowns[kpi.id]
               ? <NavLink to={drilldowns[kpi.id]}>{kpi.title}</NavLink>
               : kpi.title}</div>
@@ -152,7 +156,7 @@ export function DashboardPage() {
                 </div>
               )}
             </div>
-          </div>
+          </Card>
         ))}
       </div>
       {dashboardData.allocationSummary && <div className="card"><h2>Fleet availability as of {dashboardData.allocationSummary.evaluatedOn} ({dashboardData.allocationSummary.timezone})</h2><p>Available: {dashboardData.allocationSummary.available} · Allocated: {dashboardData.allocationSummary.allocated} · Deployed: {dashboardData.allocationSummary.deployed} · Maintenance: {dashboardData.allocationSummary.maintenance} · Other unavailable: {dashboardData.allocationSummary.unavailable}</p><p>Future reservations: {dashboardData.allocationSummary.futureReserved} · Pending requests: {dashboardData.allocationSummary.pendingAllocations} · Verified idle: unavailable</p></div>}
@@ -171,15 +175,15 @@ export function DashboardPage() {
                 <ShieldCheck size={18} style={{ color: 'var(--color-primary)' }} />
               </div>
               <div style={{ height: '260px', width: '100%' }}>
-                {statusChartData.length ? <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={statusChartData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+                {statusChartData.length ? <ChartContainer config={fleetChart} className="h-full w-full aspect-auto">
+                  <BarChart accessibilityLayer data={statusChartData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" />
                     <XAxis dataKey="name" stroke="var(--color-text-muted)" fontSize={11} />
                     <YAxis stroke="var(--color-text-muted)" fontSize={11} />
-                    <Tooltip contentStyle={{ backgroundColor: 'var(--color-surface)', borderColor: 'var(--color-border)', borderRadius: 'var(--radius-md)' }} />
-                    <Bar dataKey="value" fill="var(--color-primary)" radius={[4, 4, 0, 0]} />
+                    <ChartTooltip content={<ChartTooltipContent />} />
+                    <Bar dataKey="value" fill="var(--color-value)" radius={[4, 4, 0, 0]} />
                   </BarChart>
-                </ResponsiveContainer> : <p>Fleet status data unavailable.</p>}
+                </ChartContainer> : <p>Fleet status data unavailable.</p>}
               </div>
             </div>
 
@@ -362,15 +366,15 @@ export function DashboardPage() {
               <TrendingUp size={18} style={{ color: 'var(--color-primary)' }} />
             </div>
             <div style={{ height: '240px', width: '100%' }}>
-              {statusChartData.length ? <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={statusChartData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+              {statusChartData.length ? <ChartContainer config={fleetChart} className="h-full w-full aspect-auto">
+                <BarChart accessibilityLayer data={statusChartData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" />
                   <XAxis dataKey="name" stroke="var(--color-text-muted)" fontSize={11} />
                   <YAxis stroke="var(--color-text-muted)" fontSize={11} />
-                  <Tooltip contentStyle={{ backgroundColor: 'var(--color-surface)', borderColor: 'var(--color-border)', borderRadius: 'var(--radius-md)' }} />
-                  <Bar dataKey="value" fill="var(--color-primary)" radius={[4, 4, 0, 0]} />
+                  <ChartTooltip content={<ChartTooltipContent />} />
+                  <Bar dataKey="value" fill="var(--color-value)" radius={[4, 4, 0, 0]} />
                 </BarChart>
-              </ResponsiveContainer> : <p>Fleet status data unavailable.</p>}
+              </ChartContainer> : <p>Fleet status data unavailable.</p>}
             </div>
           </div>
 
@@ -391,14 +395,14 @@ export function DashboardPage() {
             </p>
           </div>
           <div style={{ display: 'flex', gap: '0.5rem' }}>
-            <NavLink to="/ai-assistant" className="btn btn-secondary btn-sm">
+            {hasPermission('ai.use') && <NavLink to="/ai-assistant" className="btn btn-secondary btn-sm">
               <Bot size={14} />
               <span>Ask AI Assistant</span>
-            </NavLink>
-            <NavLink to="/reports" className="btn btn-secondary btn-sm">
+            </NavLink>}
+            {hasPermission('reports.read') && <NavLink to="/reports" className="btn btn-secondary btn-sm">
               <FileText size={14} />
               <span>Generate Audit Report</span>
-            </NavLink>
+            </NavLink>}
           </div>
         </div>
       </div>
