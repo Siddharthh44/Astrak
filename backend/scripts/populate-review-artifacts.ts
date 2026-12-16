@@ -2,12 +2,15 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { connectReview } from './review-target.js';
-import { admins, dateFrom, demoCredentials, directors, engineers, equipment, inspectionDocument, managers, projects } from './review-fixtures.js';
+import { admins, compactDemo, dateFrom, demoCredentials, directors, engineers, equipment, inspectionDocument, managers, projects } from './review-fixtures.js';
 import { expectStatus, hostedSession, runHostedJob } from './hosted-review-client.js';
 
 const { db } = await connectReview('runtime');
 const { passwords, anchor } = await demoCredentials();
-const modes = process.argv.slice(2);
+const modes = process.argv.slice(2).filter((arg) => arg !== '--compact');
+if (compactDemo && (!modes.length || modes.some((mode) => !['--files', '--jobs'].includes(mode)))) {
+  throw new Error('Use --compact with --files, --jobs, or both.');
+}
 try {
   const admin = await hostedSession(admins[0], passwords);
   if (modes.includes('--meters')) {
@@ -77,9 +80,9 @@ try {
     console.log('Verified a superseded reading and correction, a repair awaiting parts, and a cross-project transfer.');
   }
   if (!modes.length || modes.includes('--files')) {
-    const secondAdmin = await hostedSession(admins[1], passwords);
+    const secondAdmin = compactDemo ? admin : await hostedSession(admins[1], passwords);
     let uploaded = 0;
-    for (const asset of equipment.filter(row => row.index % 2 === 0).slice(0, 25)) {
+    for (const asset of equipment.filter(row => compactDemo ? row.slot === 0 || row.slot === 9 : row.index % 2 === 0).slice(0, 25)) {
       const { fileName, content } = inspectionDocument(asset);
       const prior = await db.attachment.findFirst({ where: { ownerType: 'EQUIPMENT', ownerId: asset.data.id, fileName, deletedAt: null } });
       if (!prior) {
@@ -114,13 +117,17 @@ try {
     }
 
     const exports: { id: string; format: string }[] = [];
-    const specs = ['EQUIPMENT_INVENTORY', 'ALLOCATIONS', 'MOVEMENTS', 'OPERATING_HOURS', 'UTILIZATION', 'MAINTENANCE_DUE', 'REPAIRS', 'REQUIREMENTS', 'IDLE_EQUIPMENT', 'AUDIT_ACTIVITY'];
+    const primaryReports = ['EQUIPMENT_INVENTORY', 'ALLOCATIONS', 'MOVEMENTS', 'OPERATING_HOURS', 'UTILIZATION'];
+    const specs = compactDemo ? primaryReports : [...primaryReports, 'MAINTENANCE_DUE', 'REPAIRS', 'REQUIREMENTS', 'IDLE_EQUIPMENT', 'AUDIT_ACTIVITY'];
     for (const [index, type] of specs.entries()) {
       const format = ['CSV', 'XLSX', 'PDF'][index % 3];
       const maxRows = 75 + index;
       const prior = await db.reportExportJob.findFirst({ where: { ownerId: admins[0].id, type, format, maxRows }, orderBy: { createdAt: 'desc' } });
       if (prior) { exports.push({ id: prior.id, format }); continue; }
-      const filters = type === 'UTILIZATION' ? { from: dateFrom(anchor, -40).toISOString().slice(0, 10), through: anchor } : {};
+      const filters = {
+        ...(compactDemo && { projectId: projects[index % projects.length].project.id }),
+        ...(type === 'UTILIZATION' && { from: dateFrom(anchor, -40).toISOString().slice(0, 10), through: anchor }),
+      };
       const queued = await admin.json<{ id: string }>('/report-exports', { method: 'POST', status: 202, body: { type, format, maxRows, filters, delivery: 'JOB' } });
       exports.push({ id: queued.data.id, format });
     }

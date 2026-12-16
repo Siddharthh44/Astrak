@@ -9,7 +9,7 @@ import { admins, compactDemo, dateFrom, directors, engineers, equipment, managem
 
 type Payload = Record<string, unknown>;
 type WorkflowRow = { id: string; status: string; version: number };
-type Caller = <T = WorkflowRow>(method: 'post' | 'get' | 'patch', path: string, body?: Payload) => Promise<T>;
+type Caller = <T = WorkflowRow>(method: 'post' | 'get' | 'patch' | 'put', path: string, body?: Payload) => Promise<T>;
 
 function reference(rows: string, index: number | string, purpose: string) {
   return `${namespace} / ${rows}-${index} / ${purpose}`;
@@ -25,16 +25,18 @@ async function transition(call: Caller, row: WorkflowRow, from: string, path: st
   return row.status === from ? call('post', `${path}/${row.id}/${String(body.action)}`, Object.fromEntries(Object.entries(body).filter(([key]) => key !== 'action'))) : row;
 }
 
-export async function populateWorkflows(db: PrismaClient, anchor: string, passwords: Record<string, string>) {
+export async function populateWorkflows(db: PrismaClient, anchor: string, passwords: Record<string, string>, statesOnly = false, verifyLock = () => {}) {
   const app = createApp({ db, repository: new PrismaAstrakRepository(db), workOrders: new PrismaWorkOrderRepository(db),
     databaseReady: () => assertSchemaCompatible(db), logger: pino({ level: 'error', redact: ['req.headers', 'res.headers'] }) });
   const login = async (user: DemoAccount): Promise<Caller> => {
+    verifyLock();
     const agent = request.agent(app);
     const response = await agent.post('/api/v1/auth/login').send({ email: user.email, password: passwords[user.email] });
     if (response.status !== 200 || response.body.data?.user?.role !== user.role) throw new Error(`Review ${user.role} login failed (${response.status}).`);
     const csrf = response.body.data.csrfToken as string;
-    return async <T>(method: 'post' | 'get' | 'patch', path: string, body?: Payload): Promise<T> => {
+    return async <T>(method: 'post' | 'get' | 'patch' | 'put', path: string, body?: Payload): Promise<T> => {
       async function send() {
+        verifyLock();
         const test = agent[method](`/api/v1${path}`).set('X-CSRF-Token', csrf);
         return body ? test.send(body) : test;
       }
@@ -50,6 +52,83 @@ export async function populateWorkflows(db: PrismaClient, anchor: string, passwo
       return result.body.data as T;
     };
   };
+
+  const prepareCompactStates = async () => {
+    const [admin, manager, engineer, supervisor] = await Promise.all([
+      login(admins[0]), login(managerFor(0)), login(engineers[0]), login(supervisorFor(0)),
+    ]);
+    const grants = await db.userPermissionGrant.findMany({ where: { userId: management.id }, select: { permission: true, granted: true } });
+    if (!grants.some(({ permission }) => permission === 'reports.export')) {
+      await admin('put', `/users/${management.id}/permissions`, {
+        grants: [...grants, { permission: 'reports.export', granted: true }],
+        reason: 'Scoped synthetic Management account demonstrates report downloads.',
+      });
+    }
+
+    const assetFor = (projectIndex: number, slot: number) => equipment.find((asset) => asset.projectIndex === projectIndex && asset.slot === slot)!;
+    const idle = await db.equipment.findUniqueOrThrow({ where: { id: assetFor(0, 1).data.id } });
+    if (idle.currentStatus === 'AVAILABLE') {
+      await admin('post', `/equipment/${idle.id}/status-transitions`, {
+        toStatus: 'IDLE', expectedVersion: idle.updatedAt.getTime(), reason: 'Synthetic off-hire yard standby after service.',
+      });
+    }
+    const retired = await db.equipment.findUniqueOrThrow({ where: { id: assetFor(1, 1).data.id } });
+    if (retired.currentStatus === 'AVAILABLE') {
+      await admin('post', `/equipment/${retired.id}/decommission`, {
+        effectiveAt: new Date().toISOString(), confirmationCode: retired.equipmentCode, reason: 'Synthetic retirement after scheduled demobilisation.',
+      });
+    }
+
+    const upcoming = assetFor(0, 4);
+    const idempotencyKey = 'compact-demo-due-boundary';
+    let reading = await db.hourReading.findUnique({ where: { equipmentId_source_idempotencyKey: {
+      equipmentId: upcoming.data.id, source: 'MANUAL', idempotencyKey,
+    } } });
+    if (!reading) {
+      const result = await supervisor('post', `/equipment/${upcoming.data.id}/hour-readings`, {
+        readAt: dateFrom(anchor, -1, 15).toISOString(), submittedHours: upcoming.baseline + 250,
+        source: 'MANUAL', idempotencyKey, remarks: 'Synthetic end-of-shift meter check at the service threshold.',
+      });
+      reading = await db.hourReading.findUniqueOrThrow({ where: { id: result.id } });
+    }
+    if (reading.status === 'SUBMITTED') {
+      await engineer('post', `/hour-readings/${reading.id}/verify`, { decision: 'VERIFY' });
+    }
+
+    const requestedFrom = dateFrom(anchor, 14).toISOString().slice(0, 10);
+    const requestedThrough = dateFrom(anchor, 19).toISOString().slice(0, 10);
+    for (const projectIndex of [1, 2]) {
+      const asset = assetFor(projectIndex, 9);
+      const reason = reference('ALLOC', `standby-${projectIndex}`, 'Reserve a standby unit for the next civil works package.');
+      let row: WorkflowRow | undefined = single(await db.allocation.findMany({ where: { equipmentId: asset.data.id, reason }, take: 2 }), reason);
+      row ??= await manager('post', '/allocations', {
+        equipmentId: asset.data.id, projectId: asset.project.id, siteId: asset.site.id, reason,
+        plannedDeploymentDate: requestedFrom, expectedReleaseDate: requestedThrough, responsibleUserIds: [],
+      });
+      if (projectIndex === 2) await transition(manager, row, 'DRAFT', '/allocations', { action: 'submit', expectedVersion: row.version });
+    }
+
+    const inspection = assetFor(2, 1);
+    const reason = reference('WO', 'verification', 'Independent inspection readback after demobilisation.');
+    let order: WorkflowRow | undefined = single(await db.workOrder.findMany({ where: { equipmentId: inspection.data.id, reason }, take: 2 }), reason);
+    order ??= await engineer('post', '/work-orders', { equipmentId: inspection.data.id, reason, type: 'INSPECTION', safetyHold: false });
+    order = await transition(engineer, order, 'OPEN', '/work-orders', { action: 'start' });
+    if (order.status === 'IN_PROGRESS') {
+      const description = 'Verify condition against the signed yard handover checklist';
+      if (!await db.workOrderTask.findFirst({ where: { workOrderId: order.id, description } })) {
+        await engineer('post', `/work-orders/${order.id}/tasks`, { description, status: 'COMPLETED' });
+      }
+      const asset = await db.equipment.findUniqueOrThrow({ where: { id: inspection.data.id } });
+      await engineer('post', `/work-orders/${order.id}/complete`, {
+        maintenanceHours: Number(asset.latestVerifiedHours), workPerformed: 'Demobilisation checklist and plant condition recorded.',
+      });
+    }
+  };
+  if (statesOnly) {
+    if (!compactDemo) throw new Error('Additional demo states require the compact fixture profile.');
+    await prepareCompactStates();
+    return [];
+  }
 
   const [managementCall, acceptService] = await Promise.all([login(management), login(engineers[2])]);
   await managementCall('get', '/dashboard');
@@ -213,5 +292,6 @@ export async function populateWorkflows(db: PrismaClient, anchor: string, passwo
     scenarios.push(scenario);
     console.log(`${scenario.project}: requirements, allocations, transfers, meters and maintenance verified through Astrak.`);
   }
+  if (compactDemo) await prepareCompactStates();
   return scenarios;
 }

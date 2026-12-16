@@ -32,9 +32,11 @@ Each account uses the domain `astrak.example.test`. Passwords are in the ignored
 | `demo-supervisor` | Site supervisor, the six demo sites | Site readings and breakdown reporting |
 | `demo-engineer` | Maintenance engineer, all three demo projects | Verify readings, complete work orders and handle repairs |
 | `demo-engineer-3` | Maintenance engineer, all three demo projects | Independent maintenance verification and return to service |
-| `demo-management` | Management, all three demo projects | Utilization charts and report exports |
+| `demo-management` | Management, all three demo projects, with a report-export override | Utilization charts and report exports |
 
 The compact fixture reuses Astrak's workflow services. Preview the fixture with `node --import tsx scripts/seed-review.ts --compact` from `backend`. For an authorized reseed, set `ASTRAK_REVIEW_RECOVERY_BRANCH` to a verified Neon recovery branch for the approved review target, then run `node --env-file=tmp/.env.review --import tsx scripts/seed-review.ts --compact --execute`. The credentials file and scenario manifest must stay local.
+
+With `ASTRAK_REVIEW_ORIGIN` set to the staged review URL, run `node --env-file=tmp/.env.review --import tsx scripts/populate-review-artifacts.ts --compact --jobs --files` to prepare real report jobs, historical imports, and quarantined inspection files. Scan the uploaded files using the approved ClamAV executable and signature directory before demonstrating downloads.
 
 For a local fallback using the same review dataset, run these commands in separate PowerShell terminals after installing the package lockfiles:
 
