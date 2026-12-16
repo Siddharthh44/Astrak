@@ -9,6 +9,7 @@ import { validate } from '../http/validation.js';
 import { whereScope } from '../requirements/routes.js';
 import { equipmentDto } from '../db/prisma-repository.js';
 import { resolveMaintenanceSchedule } from '../maintenance/schedule.js';
+import { verifiedOperatingHoursByAsset } from '../reports/supplemental.js';
 
 const day = z.string().date().refine((x) => {
   const parsed = new Date(`${x}T00:00:00.000Z`);
@@ -56,10 +57,26 @@ export function createAnalyticsRouter(repository: AstrakRepository, db: PrismaCl
     const q = res.locals.validated.query as z.infer<typeof utilizationQuery>, actor = req.actor!;
     if (!global(actor) && ((q.projectId && !actor.projectIds.includes(q.projectId)) || (q.siteId && siteRestricted(actor) && !actor.siteIds.includes(q.siteId)))) throw new ApiError(403, 'FORBIDDEN', 'The requested action is not permitted.');
     const where: Prisma.EquipmentWhereInput = { AND: [ ...(global(actor) ? [] : [{ currentProjectId: { in: actor.projectIds } }, ...(siteRestricted(actor) ? [{ currentSiteId: { in: actor.siteIds } }] : [])]), ...(q.projectId ? [{ currentProjectId: q.projectId }] : []), ...(q.siteId ? [{ currentSiteId: q.siteId }] : []) ] };
-    const rows = await db.equipment.findMany({ where, select: { id: true, currentStatus: true, currentProjectId: true, currentSiteId: true } });
-    const allocations = await db.allocation.findMany({ where: { AND: [overlap(q.from, q.through), { equipmentId: { in: rows.map(r => r.id) } }] }, select: { equipmentId: true } });
+    const rows = await db.equipment.findMany({ where, select: { id: true, equipmentCode: true, currentStatus: true }, orderBy: { equipmentCode: 'asc' } });
+    const assetIds = rows.map(({ id }) => id);
+    const [allocations, hours] = await Promise.all([
+      db.allocation.findMany({ where: { AND: [overlap(q.from, q.through), { equipmentId: { in: assetIds } }] }, select: { equipmentId: true } }),
+      verifiedOperatingHoursByAsset(db, actor, q, assetIds),
+    ]);
     const assigned = new Set(allocations.map(r => r.equipmentId));
-    res.json({ data: { unit: 'hours', period: { from: q.from, through: q.through }, denominatorHours: null, utilizationPercent: null, unavailableReason: 'SERVICEABLE_SCHEDULE_NOT_RECORDED', underMaintenanceCount: rows.filter(r => r.currentStatus === 'UNDER_MAINTENANCE').length, unallocatedCount: rows.filter(r => !assigned.has(r.id)).length, unavailableCount: rows.filter(r => !['AVAILABLE','IDLE','IN_USE','UNDER_MAINTENANCE'].includes(r.currentStatus)).length, series: [] }, meta: { requestId: req.requestId } });
+    const maintenanceStatuses = ['UNDER_PREVENTIVE_MAINTENANCE', 'UNDER_MAINTENANCE', 'UNDER_REPAIR', 'UNDER_INSPECTION'];
+    const series = rows.flatMap(({ id, equipmentCode }) => {
+      const operatingHours = hours.get(id);
+      return operatingHours === undefined ? [] : [{ label: equipmentCode, operatingHours, scheduledHours: null, utilizationPercent: null }];
+    });
+    res.json({ data: {
+      unit: 'hours', period: { from: q.from, through: q.through }, trackedEquipmentCount: rows.length,
+      denominatorHours: null, utilizationPercent: null, unavailableReason: 'SERVICEABLE_SCHEDULE_NOT_RECORDED',
+      underMaintenanceCount: rows.filter(r => maintenanceStatuses.includes(r.currentStatus)).length,
+      unallocatedCount: rows.filter(r => !assigned.has(r.id)).length,
+      unavailableCount: rows.filter(r => !['AVAILABLE', 'IDLE', 'IN_USE', ...maintenanceStatuses].includes(r.currentStatus)).length,
+      series,
+    }, meta: { requestId: req.requestId } });
   });
   const idleQuery = z.object({ projectId: uuid.optional(), siteId: uuid.optional(), asOf: day.optional(), minIdleDays: z.coerce.number().int().min(0).optional(), page: z.coerce.number().int().min(1).max(1000).default(1), pageSize: z.coerce.number().int().min(1).max(100).default(25), sort: z.enum(['equipmentCode', 'name']).default('equipmentCode'), order: z.enum(['asc', 'desc']).default('asc') }).strict();
   router.get('/analytics/idle', auth, requirePermission('reports.read'), validate('query', idleQuery), async (req, res) => {

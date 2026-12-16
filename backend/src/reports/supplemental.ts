@@ -23,6 +23,25 @@ function scope(actor: Actor, q: Filters, projectKey: string, siteKey: string) {
   return clauses;
 }
 function page(q: Filters) { return { skip: (q.page - 1) * q.pageSize, take: q.pageSize }; }
+
+export async function verifiedOperatingHoursByAsset(
+  db: PrismaClient,
+  actor: Actor,
+  filters: Omit<Filters, 'page' | 'pageSize'>,
+  equipmentIds: string[],
+) {
+  const results = await db.hourReading.groupBy({
+    by: ['equipmentId'],
+    where: {
+      AND: scope(actor, filters, 'projectId', 'siteId'),
+      equipmentId: { in: equipmentIds }, status: 'VERIFIED', deltaHours: { not: null },
+      readAt: bounds(filters),
+    },
+    _sum: { deltaHours: true },
+  });
+  return new Map(results.map((item) => [item.equipmentId, Number(item._sum.deltaHours)]));
+}
+
 function locationScope(actor: Actor, q: Filters): Prisma.MovementWhereInput[] {
   const allowed: Prisma.MovementWhereInput[] = [];
   for (const field of ['fromLocation', 'toLocation'] as const) {
@@ -92,8 +111,18 @@ export async function supplementalReport(db: PrismaClient, reportType: string, a
     if (reportType === 'IDLE_EQUIPMENT') {
       return { total, rows: items.map(x => ({ equipmentId: x.id, equipmentCode: x.equipmentCode, name: x.name, projectId: x.currentProjectId, siteId: x.currentSiteId, currentStatus: x.currentStatus, idleDays: null, unavailableReason: 'OPERATIONAL_SCHEDULE_AND_IDLE_INTERVAL_EVIDENCE_MISSING' })), columns: [column('equipmentCode', 'Equipment code'), column('name', 'Equipment'), column('projectId', 'Project'), column('siteId', 'Site'), column('currentStatus', 'Current status'), column('idleDays', 'Idle days'), column('unavailableReason', 'Unavailable reason')], units: { idleDays: 'days' } };
     }
-    const rows = items.map(x => ({ equipmentId: x.id, equipmentCode: x.equipmentCode, name: x.name, projectId: x.currentProjectId, siteId: x.currentSiteId, currentStatus: x.currentStatus, verifiedOperatingHours: null, serviceableScheduledHours: null, utilizationPercent: null, unavailableReason: 'SERVICEABLE_SCHEDULE_NOT_RECORDED' }));
-    return { total, rows, columns: [column('equipmentCode', 'Equipment code'), column('name', 'Equipment'), column('projectId', 'Project'), column('siteId', 'Site'), column('verifiedOperatingHours', 'Verified operating hours'), column('serviceableScheduledHours', 'Serviceable scheduled hours'), column('utilizationPercent', 'Utilization percent'), column('unavailableReason', 'Unavailable reason')], units: { verifiedOperatingHours: 'hours', serviceableScheduledHours: 'hours', utilizationPercent: 'percent' } };
+    const [hours, projects, sites] = await Promise.all([
+      verifiedOperatingHoursByAsset(db, actor, q, items.map(({ id }) => id)),
+      db.project.findMany({ where: { id: { in: items.flatMap((item) => item.currentProjectId ? [item.currentProjectId] : []) } }, select: { id: true, name: true } }),
+      db.site.findMany({ where: { id: { in: items.flatMap((item) => item.currentSiteId ? [item.currentSiteId] : []) } }, select: { id: true, name: true } }),
+    ]);
+    const projectNames = new Map(projects.map(({ id, name }) => [id, name]));
+    const siteNames = new Map(sites.map(({ id, name }) => [id, name]));
+    const rows = items.map(x => ({ equipmentId: x.id, equipmentCode: x.equipmentCode, name: x.name, projectId: x.currentProjectId, siteId: x.currentSiteId,
+      projectName: projectNames.get(x.currentProjectId ?? '') ?? null, siteName: siteNames.get(x.currentSiteId ?? '') ?? null,
+      currentStatus: x.currentStatus, verifiedOperatingHours: hours.get(x.id) ?? null,
+      serviceableScheduledHours: null, utilizationPercent: null, unavailableReason: 'SERVICEABLE_SCHEDULE_NOT_RECORDED' }));
+    return { total, rows, columns: [column('equipmentCode', 'Equipment code'), column('name', 'Equipment'), column('projectName', 'Project'), column('siteName', 'Site'), column('verifiedOperatingHours', 'Verified operating hours'), column('serviceableScheduledHours', 'Serviceable scheduled hours'), column('utilizationPercent', 'Utilization percent'), column('unavailableReason', 'Unavailable reason')], units: { verifiedOperatingHours: 'hours', serviceableScheduledHours: 'hours', utilizationPercent: 'percent' } };
   }
   if (reportType === 'AUDIT_ACTIVITY') {
     const where: Prisma.AuditEventWhereInput = { ...(actor.role === 'ADMINISTRATOR' ? {} : { actorId: actor.id }), ...(hasTime ? { occurredAt: time } : {}) };

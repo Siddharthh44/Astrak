@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AIProviderError } from '../src/ai/contracts.js';
+import type { AIProviderRequest } from '../src/ai/contracts.js';
 import { createGroqProvider, GroqProvider } from '../src/ai/providers/groq.js';
 import { createAITools } from '../src/ai/tools.js';
 
@@ -13,6 +14,35 @@ const request = {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('Groq provider adapter', () => {
+  it('uses server facts for ranked candidates and rejects a code outside the eligible records', async () => {
+    const candidateId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+    const rankedRequest: AIProviderRequest = {
+      ...request, task: 'allocation-recommendation', iteration: 2,
+      records: [{
+        id: candidateId, type: 'EQUIPMENT',
+        facts: {
+          equipmentCode: 'EQ-001', name: 'Synthetic excavator', status: 'AVAILABLE', location: 'Plant yard',
+          verifiedHours: 320, remainingServiceHours: 180, maintenanceStatus: 'NORMAL', availableForRequestedPeriod: true,
+        },
+      }],
+    };
+    const reply = (equipmentCode: string) => new Response(JSON.stringify({
+      choices: [{ message: { content: JSON.stringify({
+        status: 'COMPLETED', answer: 'One asset matches.', missingInformation: [], uncertainty: null,
+        rankedCandidates: [{ equipmentCode, reason: 'The service allowance covers the expected duty.' }],
+      }) } }],
+    }));
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(reply('EQ-001')).mockResolvedValueOnce(reply('EQ-999')));
+    const provider = new GroqProvider({ apiKey: 'test-key', model: 'openai/gpt-oss-20b' });
+    await expect(provider.complete(rankedRequest, new AbortController().signal)).resolves.toMatchObject({
+      kind: 'final', output: { recommendations: [{
+        recordRef: { type: 'EQUIPMENT', id: candidateId }, rank: 1,
+        supportingFacts: expect.arrayContaining([{ label: 'Verified hours', value: 320, sourceRef: { type: 'EQUIPMENT', id: candidateId } }]),
+      }] },
+    });
+    await expect(provider.complete(rankedRequest, new AbortController().signal)).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+  });
+
   it('is absent without server credentials', () => {
     expect(createGroqProvider({ apiKey: '', model: 'openai/gpt-oss-20b' })).toBeNull();
   });
