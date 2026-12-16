@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import { apiClient } from '../../api/client';
 import { useScopedOptions } from '../../api/scoped-options';
@@ -15,11 +16,17 @@ const owners = {
 };
 
 export function AttachmentPanel() {
+  const [params] = useSearchParams();
+  const equipmentId = params.get('equipmentId') || '';
+  return <AttachmentRegistry key={equipmentId} equipmentId={equipmentId} />;
+}
+
+function AttachmentRegistry({ equipmentId }) {
   const { hasPermission } = useAuth();
   const ownerTypes = Object.keys(owners).filter(key => hasPermission(owners[key].permission));
-  const [selection, setType] = useState('');
+  const [selection, setType] = useState(equipmentId ? 'EQUIPMENT' : '');
   const type = ownerTypes.includes(selection) ? selection : ownerTypes[0];
-  const [ownerId, setOwner] = useState('');
+  const [ownerId, setOwner] = useState(equipmentId);
   const [file, setFile] = useState(null);
   const [message, setMessage] = useState('');
   const fileInput = useRef(null);
@@ -27,8 +34,8 @@ export function AttachmentPanel() {
   const options = useScopedOptions(owners[type]?.resource, canUpload);
 
   const list = useQuery({
-    queryKey: ['attachments', 'list'],
-    queryFn: () => apiClient.get('/attachments'),
+    queryKey: ['attachments', 'list', equipmentId],
+    queryFn: () => apiClient.get('/attachments', { params: equipmentId ? { ownerType: 'EQUIPMENT', ownerId: equipmentId } : undefined }),
     enabled: hasPermission('attachments.read'),
   });
 
@@ -72,6 +79,7 @@ export function AttachmentPanel() {
   return (
     <section className="card" style={{ padding: '1.5rem' }}>
       <h2>Attachments</h2>
+      {equipmentId && <p>Showing attachments for the selected equipment. <Link to="/attachments">Show all attachments</Link></p>}
       <p style={{ color: 'var(--color-text-muted)', marginBottom: '1rem' }}>
         Uploads are quarantined. Downloads require a CLEAN scan and current access to the parent record.
       </p>
@@ -89,7 +97,7 @@ export function AttachmentPanel() {
         >
           <label style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
             Owner type
-            <select value={type} disabled={upload.isPending} onChange={(e) => { setType(e.target.value); setOwner(''); }}>
+            <select value={type} disabled={!!equipmentId || upload.isPending} onChange={(e) => { setType(e.target.value); setOwner(''); }}>
               {ownerTypes.map((x) => (
                 <option key={x} value={x}>{owners[x].label}</option>
               ))}
@@ -97,7 +105,7 @@ export function AttachmentPanel() {
           </label>
           <label style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
             Owner record
-            <select required value={ownerId} disabled={options.isPending || upload.isPending} onChange={(e) => setOwner(e.target.value)}>
+            <select required value={ownerId} disabled={!!equipmentId || options.isPending || upload.isPending} onChange={(e) => setOwner(e.target.value)}>
               <option value="">Select {owners[type].label.toLowerCase()}</option>
               {options.data?.map(owner => <option key={owner.id} value={owner.id}>{owners[type].display(owner)}</option>)}
             </select>

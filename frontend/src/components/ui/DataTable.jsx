@@ -23,6 +23,7 @@ export function DataTable({
   totalPages,
   total,
   onPageChange,
+  paginationLabel,
 }) {
   const tableColumns = useMemo(() => columns.map((column) => ({
     id: column.key,
@@ -120,7 +121,7 @@ export function DataTable({
       </div>
 
       {page !== undefined && totalPages !== undefined && totalPages > 0 && (
-        <div className="table-pagination">
+        <nav className="table-pagination" aria-label={paginationLabel || 'Table pages'}>
           <span className="table-pagination-info">
             Page <strong>{page}</strong> of <strong>{Math.max(totalPages, 1)}</strong>
             {total !== undefined && <> · {total} total</>}
@@ -143,7 +144,7 @@ export function DataTable({
               Next <ChevronRight size={14} />
             </button>
           </div>
-        </div>
+        </nav>
       )}
     </div>
   );

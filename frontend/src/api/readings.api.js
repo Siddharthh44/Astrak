@@ -1,6 +1,14 @@
 import { apiClient } from './client';
 
 export const readingsApi = {
+  correctReading(id, data) {
+    return apiClient.post(`/hour-readings/${id}/corrections`, data);
+  },
+
+  recordMeterEvent(equipmentId, data) {
+    return apiClient.post(`/equipment/${equipmentId}/meter-events`, data);
+  },
+
   /**
    * GET /api/v1/equipment/{equipmentId}/hour-readings
    */

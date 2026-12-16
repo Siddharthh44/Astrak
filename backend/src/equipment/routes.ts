@@ -1,8 +1,8 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import type { AstrakRepository } from '../auth/repository.js';
+import type { AstrakRepository, EquipmentListFilters } from '../auth/repository.js';
 import { requireAuth, requireCsrf, requirePermission } from '../auth/middleware.js';
-import { badRequest, conflict, notFound } from '../http/errors.js';
+import { badRequest, conflict, forbidden, notFound } from '../http/errors.js';
 import { equipmentCreateSchema, equipmentIdParams, equipmentListQuerySchema, equipmentPatchSchema, equipmentStatusTransitionSchema, equipmentDecommissionSchema, equipmentStatusSchema } from '../http/schemas.js';
 import { validate } from '../http/validation.js';
 
@@ -15,14 +15,18 @@ export function createEquipmentRouter(repository: AstrakRepository) {
   const auth = requireAuth(repository);
 
   router.get('/equipment', auth, requirePermission('equipment.read'), validate('query', equipmentListQuerySchema), async (req, res) => {
-    const query = res.locals.validated.query as {
-      page: number; pageSize: number; q?: string; status?: string; projectId?: string; siteId?: string; availableToday?: boolean; deployedToday?: boolean; sort: string; order: 'asc' | 'desc';
+    const query = res.locals.validated.query as EquipmentListFilters & {
+      page: number; pageSize: number; sort: string; order: 'asc' | 'desc';
     };
+    if (query.readingHistory && !req.actor!.permissions.includes('readings.read')) throw forbidden();
     if (query.siteId && !query.projectId) {
       throw badRequest([{ field: 'projectId', code: 'REQUIRED_FOR_SITE', message: 'projectId is required when siteId is supplied.' }]);
     }
     const result = await repository.listEquipment(req.actor!, query.page, query.pageSize, query, query.sort, query.order);
-    res.json({ data: result.rows, meta: pageMeta(req.requestId, query.page, query.pageSize, result.total) });
+    const data = query.readingHistory
+      ? result.rows.map(({ id, equipmentCode, name, currentStatus }) => ({ id, equipmentCode, name, currentStatus }))
+      : result.rows;
+    res.json({ data, meta: pageMeta(req.requestId, query.page, query.pageSize, result.total) });
   });
 
   router.post('/equipment', auth, requirePermission('equipment.create'), requireCsrf, validate('body', equipmentCreateSchema), async (req, res) => {

@@ -114,7 +114,7 @@ export function RequirementListPage() {
       <td>{row.equipmentType}<br />{row.categoryId ? categoryNames.get(row.categoryId) || 'Assigned category' : 'Uncategorized'}</td><td>{projectNames.get(row.projectId) || 'Assigned project'}<br />{row.siteId ? siteNames.get(row.siteId) || 'Assigned site' : 'No site'}</td><td>{row.quantity}</td><td>{row.requiredFrom} – {row.requiredThrough || 'Open ended'}</td><td>{row.priority}</td><td><StatusBadge status={row.status} /></td><td>{row.availableQuantity ?? 'Not available'}</td><td>{row.shortfallQuantity ?? 'Not available'}</td><td>
         {hasPermission('ai.use') && hasPermission('equipment.read') && hasPermission('allocations.read') && hasPermission('maintenance.read') && <button type="button" disabled={candidates.isPending} onClick={() => candidates.mutate(row.id)}>Find candidates</button>}
         {hasPermission('allocations.request') && ['APPROVED', 'PARTIALLY_FULFILLED'].includes(row.status) &&
-          <Link to={`/allocations?requirementId=${encodeURIComponent(row.id)}`}>Create linked allocation</Link>}
+          <Link to={`/allocations?tab=allocations&requirementId=${encodeURIComponent(row.id)}`}>Create linked allocation</Link>}
         {row.status === 'DRAFT' && row.requestedById === user?.id && hasPermission(PERMISSIONS.REQUIREMENTS_CREATE) && <button disabled={update.isPending} onClick={() => { setEditing(row); setForm({ projectId: row.projectId, siteId: row.siteId || '', categoryId: row.categoryId || '', specifications: JSON.stringify(row.specifications || {}), equipmentType: row.equipmentType, quantity: row.quantity, requiredFrom: row.requiredFrom, requiredThrough: row.requiredThrough || '', priority: row.priority, justification: row.justification }); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>Edit</button>}
         {row.status === 'DRAFT' && row.requestedById === user?.id && hasPermission(PERMISSIONS.REQUIREMENTS_SUBMIT) && <button disabled={update.isPending || submit.isPending || !Number.isInteger(row.version)} title={!Number.isInteger(row.version) ? 'Server response is missing the required version.' : undefined} onClick={() => submit.mutate(row)}>Submit</button>}
         {['DRAFT', 'SUBMITTED'].includes(row.status) && row.requestedById === user?.id && hasPermission(PERMISSIONS.REQUIREMENTS_SUBMIT) &&
@@ -132,7 +132,7 @@ export function RequirementListPage() {
           <AIRecommendations recommendations={recommendation?.recommendations} />
           {recommendation?.provider?.alias && <small>Source · {recommendation.provider.alias} · {recommendation.provider.model}</small>}
         </>}
-      <p><Link to={`/requirements?requirementId=${candidates.variables}`}>Open source requirement</Link></p>
+      <p><Link to={`/allocations?tab=requirements&requirementId=${candidates.variables}`}>Open source requirement</Link></p>
     </section>}
     <ConfirmDialog open={Boolean(cancelling)} onClose={() => setCancelling(null)} onConfirm={() => cancel.mutate(cancelling)}
       title="Cancel equipment requirement" description={cancelling?.equipmentType} confirmLabel="Cancel requirement"

@@ -13,7 +13,6 @@ import {
   Clock,
   Wrench,
   AlertTriangle,
-  ClipboardList,
   Bell,
   FileText,
   BarChart3,
@@ -56,8 +55,7 @@ export function Sidebar({ collapsed, onToggleCollapse, isMobileOpen, onCloseMobi
     {
       title: 'Operations',
       items: [
-        { label: 'Requirements', path: '/requirements', icon: ClipboardList, permission: PERMISSIONS.REQUIREMENTS_READ },
-        { label: 'Allocations', path: '/allocations', icon: CalendarCheck, permission: PERMISSIONS.ALLOCATIONS_READ },
+        { label: 'Requirements & Allocations', path: '/allocations', icon: CalendarCheck, anyPermission: [PERMISSIONS.REQUIREMENTS_READ, PERMISSIONS.ALLOCATIONS_READ] },
         { label: 'Movement Logs', path: '/movements', icon: ArrowLeftRight, permission: PERMISSIONS.MOVEMENTS_READ },
         { label: 'Operating Hours', path: '/operating-hours', icon: Clock, permission: PERMISSIONS.READINGS_READ },
       ],
@@ -89,26 +87,28 @@ export function Sidebar({ collapsed, onToggleCollapse, isMobileOpen, onCloseMobi
 
   return (
     <aside className={`app-sidebar ${collapsed ? 'collapsed' : ''} ${isMobileOpen ? 'mobile-open' : 'sidebar-desktop'}`}>
-      <div className="sidebar-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+      <div className="sidebar-header">
         <NavLink to="/dashboard" className="sidebar-brand" onClick={onCloseMobile}>
           <img src="/favicon.svg" alt="Astrak" className="brand-logo" />
-          {!collapsed && <span>Astrak</span>}
         </NavLink>
-        {onToggleCollapse && (
+      </div>
+      {onToggleCollapse && (
+        <div className="sidebar-controls">
           <button
             type="button"
             className="btn-icon"
             onClick={onToggleCollapse}
             title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            style={{ width: '28px', height: '28px' }}
+            aria-expanded={!collapsed}
+            aria-controls="desktop-sidebar-navigation"
           >
             {collapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
           </button>
-        )}
-      </div>
+        </div>
+      )}
 
-      <nav className="sidebar-nav" aria-label="Main navigation">
+      <nav id={onToggleCollapse ? 'desktop-sidebar-navigation' : undefined} className="sidebar-nav" aria-label="Main navigation">
         {navSections.map((section) => {
           const visibleItems = section.items.filter((item) => {
             if (item.permission && !hasPermission(item.permission)) return false;

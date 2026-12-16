@@ -44,9 +44,9 @@ try {
  assert.ok(site,'Synthetic scope intersection');
  await admin.goto(base+'/equipment');
  await admin.getByRole('button',{name:'Register Equipment'}).click();
- await admin.getByPlaceholder('Equipment code',{exact:true}).fill(run);
- await admin.getByPlaceholder('Equipment name',{exact:true}).fill(run+' equipment');
- await admin.getByPlaceholder('Equipment type',{exact:true}).fill(run+' demand');
+ await admin.getByLabel('Equipment code',{exact:true}).fill(run);
+ await admin.getByLabel('Equipment name',{exact:true}).fill(run+' equipment');
+ await admin.getByLabel('Equipment type',{exact:true}).fill(run+' demand');
  const createForm=admin.locator('form').filter({has:admin.getByRole('button',{name:'Save Equipment'})});
  await createForm.getByRole('combobox',{name:/^Project/}).selectOption(site.projectId);
  await createForm.getByRole('combobox',{name:/^Site/}).selectOption(site.id);
@@ -54,7 +54,7 @@ try {
  await admin.getByPlaceholder(/Search by equipment/).fill(run);
  const row=admin.getByRole('row').filter({hasText:run+' equipment'});
  await row.getByRole('button',{name:'Edit',exact:true}).click();
- await admin.getByPlaceholder('Equipment name',{exact:true}).fill(run+' edited');
+ await admin.getByLabel('Equipment name',{exact:true}).fill(run+' edited');
  await write(admin,'/equipment/'+asset.id,'PATCH',()=>createForm.getByRole('button',{name:'Save Equipment'}).click());
  await admin.reload();
  await admin.getByPlaceholder(/Search by equipment/).fill(run);

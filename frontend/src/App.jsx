@@ -20,12 +20,12 @@ const DashboardPage = lazy(() => import('./pages/dashboard/DashboardPage').then(
 const EquipmentListPage = lazy(() => import('./pages/equipment/EquipmentListPage').then((module) => ({ default: module.EquipmentListPage })));
 const ProjectListPage = lazy(() => import('./pages/projects/ProjectListPage').then((module) => ({ default: module.ProjectListPage })));
 const SiteListPage = lazy(() => import('./pages/sites/SiteListPage').then((module) => ({ default: module.SiteListPage })));
-const LiveAllocationPage = lazy(() => import('./pages/allocations/LiveAllocationPage').then((module) => ({ default: module.LiveAllocationPage })));
+const AllocationWorkspace = lazy(() => import('./pages/allocations/AllocationWorkspace').then((module) => ({ default: module.AllocationWorkspace })));
 const MovementListPage = lazy(() => import('./pages/movements/MovementListPage').then((module) => ({ default: module.MovementListPage })));
 const OperatingHourListPage = lazy(() => import('./pages/operating-hours/OperatingHourListPage').then((module) => ({ default: module.OperatingHourListPage })));
 const MaintenanceListPage = lazy(() => import('./pages/maintenance/MaintenanceListPage').then((module) => ({ default: module.MaintenanceListPage })));
 const RepairListPage = lazy(() => import('./pages/repairs/RepairListPage').then((module) => ({ default: module.RepairListPage })));
-const RequirementListPage = lazy(() => import('./pages/requirements/RequirementListPage').then((module) => ({ default: module.RequirementListPage })));
+const LegacyRequirementsRoute = lazy(() => import('./pages/allocations/AllocationWorkspace').then((module) => ({ default: module.LegacyRequirementsRoute })));
 const LiveReportsPage = lazy(() => import('./pages/reports/LiveReportsPage').then((module) => ({ default: module.LiveReportsPage })));
 const LiveAnalyticsPage = lazy(() => import('./pages/analytics/LiveAnalyticsPage').then((module) => ({ default: module.LiveAnalyticsPage })));
 const AIAssistantPage = lazy(() => import('./pages/ai/AIAssistantPage').then((module) => ({ default: module.AIAssistantPage })));
@@ -81,8 +81,8 @@ export function App() {
               <Route path="sites" element={<ProtectedRoute requiredPermission={PERMISSIONS.SITES_READ}><SiteListPage /></ProtectedRoute>} />
 
               {/* Operations */}
-              <Route path="requirements" element={<ProtectedRoute requiredPermission={PERMISSIONS.REQUIREMENTS_READ}><RequirementListPage /></ProtectedRoute>} />
-              <Route path="allocations" element={<ProtectedRoute requiredPermission={PERMISSIONS.ALLOCATIONS_READ}><LiveAllocationPage /></ProtectedRoute>} />
+              <Route path="requirements" element={<ProtectedRoute requiredPermission={PERMISSIONS.REQUIREMENTS_READ}><LegacyRequirementsRoute /></ProtectedRoute>} />
+              <Route path="allocations" element={<AllocationWorkspace />} />
               <Route path="movements" element={<ProtectedRoute requiredPermission={PERMISSIONS.MOVEMENTS_READ}><MovementListPage /></ProtectedRoute>} />
               <Route path="operating-hours" element={<ProtectedRoute requiredPermission={PERMISSIONS.READINGS_READ}><OperatingHourListPage /></ProtectedRoute>} />
 

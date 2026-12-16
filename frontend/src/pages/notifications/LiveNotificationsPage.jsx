@@ -43,8 +43,10 @@ export function LiveNotificationsPage() {
         : n.resourceType?.toUpperCase() === 'EQUIPMENT'
           ? `/equipment?equipmentId=${encodeURIComponent(n.resourceId)}`
           : n.resourceType?.toUpperCase() === 'REQUIREMENT'
-            ? `/requirements?requirementId=${encodeURIComponent(n.resourceId)}`
-            : null;
+            ? `/allocations?tab=requirements&requirementId=${encodeURIComponent(n.resourceId)}`
+            : n.resourceType?.toUpperCase() === 'MOVEMENT'
+              ? `/movements?movementId=${encodeURIComponent(n.resourceId)}`
+              : null;
 
   return (
     <div>

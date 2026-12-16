@@ -59,6 +59,9 @@ export const equipmentListQuerySchema = z.object({
   projectId: uuidSchema.optional(),
   siteId: uuidSchema.optional(),
   maintenanceLevel: maintenanceAlertLevelSchema.optional(),
+  excludeDecommissioned: z.literal('true').optional().transform(value => value === 'true'),
+  readingHistory: z.literal('true').optional().transform(value => value === 'true'),
+  equipmentId: uuidSchema.optional(),
   availableToday: z.literal('true').optional().transform(value => value === 'true'),
   deployedToday: z.literal('true').optional().transform(value => value === 'true'),
   availableFrom: z.string().date().optional(),
@@ -113,9 +116,10 @@ export const pageQuerySchema = z.object({
   order: z.enum(['asc', 'desc']).default('desc'),
 }).strict();
 export const projectQuerySchema = pageQuerySchema.extend({ q: z.string().optional(), status: z.enum(['PLANNED', 'ACTIVE', 'ON_HOLD', 'COMPLETED', 'CANCELLED']).optional() });
-export const siteQuerySchema = pageQuerySchema.extend({ projectId: uuidSchema.optional(), status: z.enum(['ACTIVE', 'INACTIVE', 'CLOSED']).optional() });
-export const nestedSiteQuerySchema = pageQuerySchema.extend({ status: z.enum(['ACTIVE', 'INACTIVE', 'CLOSED']).optional() });
+export const siteQuerySchema = pageQuerySchema.extend({ q: z.string().trim().max(200).optional(), projectId: uuidSchema.optional(), status: z.enum(['ACTIVE', 'INACTIVE', 'CLOSED']).optional() });
+export const nestedSiteQuerySchema = pageQuerySchema.extend({ q: z.string().trim().max(200).optional(), status: z.enum(['ACTIVE', 'INACTIVE', 'CLOSED']).optional() });
 export const readingListQuerySchema = pageQuerySchema.extend({
+  view: z.enum(['correction-candidates', 'corrections']).optional(),
   status: z.enum(['SUBMITTED', 'VERIFIED', 'REJECTED', 'CORRECTION_REQUESTED', 'SUPERSEDED']).optional(),
   from: z.string().datetime({ offset: true }).optional(),
   to: z.string().datetime({ offset: true }).optional(),

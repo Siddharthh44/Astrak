@@ -15,8 +15,7 @@ const ROUTE_TITLES = {
   '/projects': 'Projects',
   '/sites': 'Sites & Yards',
   '/attachments': 'Attachments',
-  '/requirements': 'Requirements',
-  '/allocations': 'Allocations',
+  '/allocations': 'Requirements & Allocations',
   '/movements': 'Movement Logs',
   '/operating-hours': 'Operating Hours',
   '/maintenance': 'Preventive Maintenance',
@@ -57,8 +56,8 @@ export function Topbar({ onToggleMobile, menuButton, isMobileOpen }) {
           ref={menuButton}
           className="btn-icon mobile-menu-btn"
           onClick={onToggleMobile}
-          title="Toggle Navigation"
-          aria-label="Toggle Navigation"
+          title="Open navigation"
+          aria-label="Open navigation"
           aria-expanded={isMobileOpen}
           aria-haspopup="dialog"
         >
@@ -126,7 +125,7 @@ export function Topbar({ onToggleMobile, menuButton, isMobileOpen }) {
           >
             <Avatar><AvatarFallback className="topbar-avatar">{initials}</AvatarFallback></Avatar>
           </NavLink>
-          <div style={{ textAlign: 'left', lineHeight: 1.25 }}>
+          <div className="topbar-person" style={{ textAlign: 'left', lineHeight: 1.25 }}>
             <div style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--color-text-primary)' }}>{user?.fullName}</div>
             <div style={{ fontSize: '0.7rem', color: 'var(--color-text-secondary)' }}>{ROLE_LABELS[role] || role}</div>
           </div>

@@ -73,8 +73,8 @@ try{
   await admin.goto(base+'/equipment');
   await admin.getByRole('button',{name:'Register Equipment'}).click();
   const form=admin.locator('form').filter({has:admin.getByRole('button',{name:'Save Equipment',exact:true})});
-  await form.getByPlaceholder('Equipment code',{exact:true}).fill(code+'-'+suffix);
-  await form.getByPlaceholder('Equipment name',{exact:true}).fill(code+' '+suffix);
+  await form.getByLabel('Equipment code',{exact:true}).fill(code+'-'+suffix);
+  await form.getByLabel('Equipment name',{exact:true}).fill(code+' '+suffix);
   await form.getByRole('combobox',{name:/^Project/}).selectOption(scopedSite.projectId);
   await form.getByRole('combobox',{name:/^Site/}).selectOption(scopedSite.id);
   return write(admin,'/equipment','POST',()=>form.getByRole('button',{name:'Save Equipment',exact:true}).click(),201);
@@ -85,9 +85,15 @@ try{
   await admin.goto(base+'/movements');
   await admin.getByRole('button',{name:'Request Movement',exact:true}).click();
   const dialog=admin.getByRole('dialog');
-  await dialog.getByRole('combobox',{name:/^Equipment/}).selectOption(asset.id);
-  await dialog.getByRole('combobox',{name:/Destination project/i}).selectOption(scopedSite.projectId);
-  await dialog.getByRole('combobox',{name:/Destination site/i}).selectOption(addedSite.id);
+  async function choose(label, text) {
+   await dialog.getByRole('combobox', {name:label, exact:true}).click();
+   await admin.getByRole('combobox', {name:`Search ${label.toLowerCase()}`, exact:true}).fill(text);
+   await admin.getByRole('option', {name:new RegExp(text, 'i')}).first().click();
+  }
+  const project = (await api(admin, '/projects')).find(row => row.id === scopedSite.projectId);
+  await choose('Equipment', asset.equipmentCode);
+  await choose('Destination project', project.code);
+  await choose('Destination site', addedSite.code);
   await dialog.getByRole('textbox',{name:/Reason/i}).fill(code+' synthetic move');
   const move=await write(admin,'/movements','POST',()=>dialog.getByRole('button',{name:/Request Movement|Submit request/i}).click(),201);
   await director.goto(base+'/movements');

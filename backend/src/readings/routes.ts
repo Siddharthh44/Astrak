@@ -53,10 +53,10 @@ export function createReadingsRouter(repository: AstrakRepository) {
   const auth = requireAuth(repository);
   router.get('/equipment/:equipmentId/hour-readings', auth, requirePermission('readings.read'), validate('params', equipmentIdParams), validate('query', readingListQuerySchema), async (req, res) => {
     const { equipmentId } = res.locals.validated.params as { equipmentId: string };
-    const { page, pageSize, status, from, to, sort, order } = res.locals.validated.query as { page: number; pageSize: number; status?: string; from?: string; to?: string; sort?: string; order: 'asc' | 'desc' };
+    const { page, pageSize, status, from, to, sort, order, view } = res.locals.validated.query as { page: number; pageSize: number; status?: string; from?: string; to?: string; sort?: string; order: 'asc' | 'desc'; view?: 'correction-candidates' | 'corrections' };
     assertSort(sort);
     if (from && to && from > to) throw badRequest([{ field: 'to', code: 'INVALID_DATE_RANGE', message: 'to must be on or after from.' }]);
-    const result = await repository.listReadings(equipmentId, req.actor!, page, pageSize, { status, from: from ? new Date(from) : undefined, to: to ? new Date(to) : undefined }, sort, order);
+    const result = await repository.listReadings(equipmentId, req.actor!, page, pageSize, { status, view, from: from ? new Date(from) : undefined, to: to ? new Date(to) : undefined }, sort, order);
     res.json({ data: result.rows.map(readingDto), meta: meta(req.requestId, page, pageSize, result.total) });
   });
 
