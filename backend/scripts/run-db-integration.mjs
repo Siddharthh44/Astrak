@@ -90,7 +90,8 @@ try {
   if (fullSuiteOnly || postgresCountOnly || phase9ImportsOnly || phase9LifecycleOnly || phase9WorkerProcessOnly || phase9ApiBGapsOnly) {
     const history = await guard.$queryRaw`SELECT migration_name FROM _prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY migration_name`;
     const expected = ['20261011000000_init','20261012000000_maintenance_work_orders','20261121000000_allocations','20261121010000_notifications_outbox','20261121020000_requirements','20261206000000_equipment_extended_fields','20261207000000_phase4_operating_hours_breakdowns','20261207010000_phase5_invitations','20261207020000_corporate_identity','20261208000000_ai_orchestration','20261209000000_phase9_mvp_completion','20261209010000_phase9b_jobs','20261209020000_phase9c_import_validation','20261209030000_maintenance_schedules'];
-    if (JSON.stringify(history.map((x) => x.migration_name)) !== JSON.stringify(expected)) throw new Error('Full-suite guard requires all eleven migrations successfully applied.');
+    if (fullSuiteOnly) expected.push('20261210000000_hosted_rate_limits');
+    if (JSON.stringify(history.map((x) => x.migration_name)) !== JSON.stringify(expected)) throw new Error(`Regression guard requires exactly ${expected.length} successfully applied migrations.`);
     const seeded = await guard.$queryRaw`SELECT count(*)::int AS count FROM users WHERE email='admin@example.test'`;
     if (seeded[0]?.count !== 1) throw new Error('Full-suite guard requires the synthetic integration seed.');
   }
@@ -145,6 +146,7 @@ const phase9bMigration = '20261209010000_phase9b_jobs';
 const expectedTwelveMigrations = [...expectedElevenMigrations, phase9bMigration];
 const expectedThirteenMigrations = [...expectedTwelveMigrations, '20261209020000_phase9c_import_validation'];
 const expectedFourteenMigrations = [...expectedThirteenMigrations, '20261209030000_maintenance_schedules'];
+const expectedFifteenMigrations = [...expectedFourteenMigrations, '20261210000000_hosted_rate_limits'];
 const preservationTables = ['users','external_identities','invitations','user_projects','user_sites','user_permission_grants','projects','sites','equipment','sessions','hour_readings','work_orders','work_order_tasks','work_order_parts','requirements','allocations','notification_outbox','notifications','meter_events','breakdowns','audit_events'];
 
 function assertMigrationFiles(names) {
@@ -448,8 +450,10 @@ if (applyPhase9bMigrationOnly) {
   process.exit(0);
 }
 if (fullSuiteOnly) {
+  assertMigrationFiles(expectedFifteenMigrations);
   const check = new PrismaClient({ datasources: { db: { url: databaseUrl } } });
-  try { await assertTargetIdentity(check); } finally { await check.$disconnect(); }
+  try { await assertTargetIdentity(check); await assertMigrationHistory(check, expectedFifteenMigrations); }
+  finally { await check.$disconnect(); }
   run('npx', ['vitest', 'run', '--no-file-parallelism']);
   const verificationGroups = [
     ['OpenAPI behavioral contract', ['test/phase5-openapi.integration.test.ts']],

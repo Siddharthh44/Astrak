@@ -54,12 +54,52 @@ if (!integrationEnabled) {
       expect(historical.body.error.code).toBe('HISTORICAL_AVAILABILITY_UNAVAILABLE');
     });
     it('returns unavailable utilization without fabricating a denominator', async () => {
-      const query = { from: '2026-01-01', through: '2026-12-31' };
+      const query = { from: '2020-01-01', through: '2020-01-31' };
       const response = await request(app).get('/api/v1/analytics/utilization').query(query).set('Cookie', cookie);
       expect(response.status).toBe(200);
       expect(response.body.data).toMatchObject({ denominatorHours: null, utilizationPercent: null, unavailableReason: 'SERVICEABLE_SCHEDULE_NOT_RECORDED', series: [] });
       expect((await request(app).get('/api/v1/analytics/utilization').query(query)).status).toBe(401);
       expect((await request(app).get('/api/v1/analytics/utilization').query({ from: query.through, through: query.from }).set('Cookie', cookie)).status).toBe(400);
+    });
+    it('uses the same scoped verified operating hours in charts and reports', async () => {
+      const projectId = randomUUID();
+      const siteId = randomUUID();
+      const equipmentId = randomUUID();
+      const equipmentCode = `HOURS-${equipmentId.slice(0, 8)}`;
+      const [submitter, verifier] = await Promise.all([
+        db.user.findUniqueOrThrow({ where: { email: 'supervisor@example.test' } }),
+        db.user.findUniqueOrThrow({ where: { email: 'engineer@example.test' } }),
+      ]);
+      try {
+        await db.project.create({ data: { id: projectId, code: `PROJECT-${projectId}`.slice(0, 40), name: 'Synthetic hours project' } });
+        await db.site.create({ data: { id: siteId, projectId, code: 'YARD', name: 'Synthetic hours yard' } });
+        await db.equipment.create({ data: {
+          id: equipmentId, equipmentCode, name: 'Synthetic reporting excavator', currentProjectId: projectId,
+          currentSiteId: siteId, latestVerifiedHours: 1200,
+        } });
+        await db.hourReading.createMany({ data: [
+          { readAt: new Date('2026-12-04T18:29:59Z'), status: 'VERIFIED', deltaHours: 50 },
+          { readAt: new Date('2026-12-04T18:30:00Z'), status: 'VERIFIED', deltaHours: 3 },
+          { readAt: new Date('2026-12-05T08:00:00Z'), status: 'VERIFIED', deltaHours: 5 },
+          { readAt: new Date('2026-12-05T09:00:00Z'), status: 'REJECTED', deltaHours: 90 },
+        ].map((reading, index) => ({
+          ...reading, equipmentId, projectId, siteId, source: 'IMPORTED' as const, submittedHours: 100 + index,
+          submittedById: submitter.id, verifiedById: reading.status === 'VERIFIED' ? verifier.id : null,
+          idempotencyKey: `${equipmentId}-${index}`, status: reading.status as 'VERIFIED' | 'REJECTED',
+        })) });
+        const filters = { from: '2026-12-05', through: '2026-12-05', projectId, siteId };
+        const analytics = await request(app).get('/api/v1/analytics/utilization').query(filters).set('Cookie', cookie);
+        const report = await request(app).get('/api/v1/reports/UTILIZATION').query(filters).set('Cookie', cookie);
+        expect(analytics.status).toBe(200);
+        expect(report.status).toBe(200);
+        expect(analytics.body.data.series).toEqual([{ label: equipmentCode, operatingHours: 8, scheduledHours: null, utilizationPercent: null }]);
+        expect(report.body.data.rows).toMatchObject([{ equipmentCode, verifiedOperatingHours: 8, utilizationPercent: null }]);
+      } finally {
+        await db.hourReading.deleteMany({ where: { equipmentId } });
+        await db.equipment.deleteMany({ where: { id: equipmentId } });
+        await db.site.deleteMany({ where: { id: siteId } });
+        await db.project.deleteMany({ where: { id: projectId } });
+      }
     });
     it('returns explicitly unverified idle classifications and rejects unsupported historical or duration filters', async () => {
       const response = await request(app).get('/api/v1/analytics/idle').set('Cookie', cookie);

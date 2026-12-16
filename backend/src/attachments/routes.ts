@@ -23,6 +23,7 @@ const ownerPermission: Record<OwnerType, PermissionKey> = {
 };
 const attachmentParams = z.object({ attachmentId: z.string().uuid() }).strict();
 const deletionBody = z.object({ reason: z.string().trim().min(1).max(4000) }).strict();
+const listQuery = z.object({ ownerType: z.enum(ownerTypes), ownerId: z.string().uuid() }).strict();
 const fieldsSchema = z.object({ ownerType: z.enum(ownerTypes), ownerId: z.string().uuid() }).strict();
 type Uploaded = { ownerType: OwnerType; ownerId: string; fileName: string; mediaType: string; bytes: Buffer };
 type AttachmentRow = { id: string; ownerType: string; ownerId: string; storageKey: string; fileName: string; mediaType: string; sizeBytes: number; sha256: string; scanStatus: string; retentionUntil: Date | null; legalHold: boolean; uploadedById: string; createdAt: Date; deletedAt: Date | null };
@@ -127,14 +128,18 @@ export function createAttachmentRouter(repository: AstrakRepository, db: PrismaC
   const auth = requireAuth(repository);
   router.get('/attachments', auth, requirePermission('attachments.read'), async (req, res) => {
     const actor = await currentActor(repository, req.actor!.id);
+    const filters = Object.keys(req.query).length ? listQuery.safeParse(req.query) : null;
+    if (filters && !filters.success) throw new ApiError(400, 'VALIDATION_ERROR', 'Supply a valid attachment owner type and ID.');
+    const owner = filters?.data;
+    if (owner && !await ownerVisible(db, actor, owner.ownerType, owner.ownerId)) throw notFound();
     const rows = await db.attachment.findMany({
-      where: { deletedAt: null },
+      where: { deletedAt: null, ...owner },
       orderBy: { createdAt: 'desc' },
       take: 100,
     }) as AttachmentRow[];
     const visible: ReturnType<typeof publicMetadata>[] = [];
     for (const row of rows) {
-      if (await ownerVisible(db, actor, row.ownerType as OwnerType, row.ownerId)) {
+      if (owner || await ownerVisible(db, actor, row.ownerType as OwnerType, row.ownerId)) {
         visible.push(publicMetadata(row));
       }
     }

@@ -1,37 +1,41 @@
-import React, { useEffect } from 'react';
+import React, { useRef } from 'react';
 import { X } from 'lucide-react';
+import { Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle } from '@/components/shadcn/sheet';
 
 export function Drawer({ open, onClose, title, subtitle, children, footer, width = '560px' }) {
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e) => {
-      if (e.key === 'Escape') onClose?.();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
-
-  if (!open) return null;
+  const returnFocus = useRef(null);
+  const closeButton = useRef(null);
 
   return (
-    <div className="drawer-backdrop" onClick={onClose} role="dialog" aria-modal="true" aria-label={title}>
-      <aside
-        className="drawer-panel"
+    <Sheet open={Boolean(open)} onOpenChange={(next) => { if (!next) onClose(); }}>
+      <SheetContent
+        className="drawer-panel gap-0"
+        overlayClassName="drawer-backdrop"
         style={{ maxWidth: width }}
-        onClick={(e) => e.stopPropagation()}
+        showCloseButton={false}
+        {...(!subtitle && { 'aria-describedby': undefined })}
+        onOpenAutoFocus={(event) => {
+          returnFocus.current = document.activeElement;
+          event.preventDefault();
+          closeButton.current?.focus();
+        }}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          if (returnFocus.current?.isConnected) returnFocus.current.focus();
+        }}
       >
         <div className="drawer-header">
           <div>
-            <h2 className="drawer-title">{title}</h2>
-            {subtitle && <p className="drawer-subtitle">{subtitle}</p>}
+            <SheetTitle className="drawer-title">{title}</SheetTitle>
+            {subtitle && <SheetDescription className="drawer-subtitle">{subtitle}</SheetDescription>}
           </div>
-          <button type="button" className="btn-icon" onClick={onClose} aria-label="Close panel">
+          <SheetClose ref={closeButton} className="btn-icon" aria-label="Close panel">
             <X size={18} />
-          </button>
+          </SheetClose>
         </div>
         <div className="drawer-body">{children}</div>
         {footer && <div className="drawer-footer">{footer}</div>}
-      </aside>
-    </div>
+      </SheetContent>
+    </Sheet>
   );
 }

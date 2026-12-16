@@ -101,7 +101,8 @@ if (!integrationEnabled) {
     if (settings.body.meta?.requestId) requestIds.push(settings.body.meta.requestId);
     const providerStatus = await request(app).get('/api/v1/ai/provider-status').set('Cookie', administrator.cookie);
     expect(providerStatus.status).toBe(200);
-    expect(providerStatus.body.data.providers).toEqual([]);
+    expect(providerStatus.body.data.configurationStatus).toBe('AI_DISABLED');
+    expect(providerStatus.body.data.providers.every((provider: { status: string }) => provider.status === 'AI_DISABLED')).toBe(true);
     if (providerStatus.body.meta?.requestId) requestIds.push(providerStatus.body.meta.requestId);
     const rejectedSettings = await request(app).patch('/api/v1/settings/ai').set('Cookie', administrator.cookie).set('X-CSRF-Token', administrator.csrf).send({
       enabled: true, primaryProvider: 'unapproved-test-alias', fallbackOrder: [], timeoutMs: 1000, maxRetries: 0,

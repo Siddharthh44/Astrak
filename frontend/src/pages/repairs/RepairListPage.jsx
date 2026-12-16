@@ -59,7 +59,6 @@ export function RepairListPage() {
       setNextStatus('');
       setReason('');
       setCondition('');
-      refresh();
     },
     onError: (e) => {
       setMessage(
@@ -67,7 +66,7 @@ export function RepairListPage() {
           ? 'This repair changed or the transition is no longer valid. Refresh and review.'
           : e.response?.data?.error?.message || e.message
       );
-      refresh();
+      if (e.response?.status === 409) refresh();
     },
   });
 

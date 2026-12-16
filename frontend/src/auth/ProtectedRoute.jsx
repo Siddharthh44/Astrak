@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Navigate, useLocation } from 'react-router-dom';
+import { Link, Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from './useAuth';
 import { protectedRouteDecision } from './session-state.js';
 
@@ -59,9 +59,7 @@ export function ProtectedRoute({ children, requiredPermission }) {
         <p style={{ color: 'var(--color-text-secondary)', marginBottom: '1.5rem' }}>
           This operation requires the permission <code>{requiredPermission}</code>, which is not granted in your effective access scope.
         </p>
-        <button className="btn btn-primary" onClick={() => window.history.back()}>
-          Return to Permitted Section
-        </button>
+        <Link className="btn btn-primary" to="/dashboard" replace>Return to Dashboard</Link>
       </div>
     );
   }

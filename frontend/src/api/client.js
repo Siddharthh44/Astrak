@@ -1,6 +1,6 @@
 import axios from 'axios';
 import { API_BASE_URL } from '../utils/constants';
-import { clearCsrfToken, getCsrfToken, setCsrfToken } from './csrf-store.js';
+import { clearCsrfToken, getCsrfToken } from './csrf-store.js';
 export { getApiError } from './errors.js';
 export { clearCsrfToken, getCsrfToken, setCsrfToken } from './csrf-store.js';
 
@@ -16,8 +16,10 @@ export const apiClient = axios.create({
 // Interceptor: Attach X-CSRF-Token header to state-changing requests
 apiClient.interceptors.request.use((config) => {
   const method = config.method ? config.method.toUpperCase() : 'GET';
-  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) && getCsrfToken()) {
-    config.headers['X-CSRF-Token'] = getCsrfToken();
+  const token = getCsrfToken();
+  config.astrakSession = token;
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) && token) {
+    config.headers['X-CSRF-Token'] = token;
   }
   return config;
 });
@@ -27,7 +29,7 @@ apiClient.interceptors.response.use(
   (response) => response,
   (error) => {
     if (error.response) {
-      if (error.response.status === 401) {
+      if (error.response.status === 401 && error.config?.astrakSession === getCsrfToken()) {
         clearCsrfToken();
         if (typeof window !== 'undefined' && !window.location.pathname.includes('/login')) {
           window.dispatchEvent(new CustomEvent('astrak:unauthorized'));

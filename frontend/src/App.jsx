@@ -1,40 +1,43 @@
-import { HistoricalImports } from './pages/admin/HistoricalImports';
-import { AttachmentPanel } from './components/ui/AttachmentPanel';
-import { AcceptInvitationPage } from './pages/auth/AcceptInvitationPage';
-import React from 'react';
+import React, { lazy } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Toaster } from 'react-hot-toast';
 
 import { AuthProvider } from './auth/AuthContext';
 import { ProtectedRoute } from './auth/ProtectedRoute';
+import { RouteLoading } from './components/layout/RouteLoading';
 import { AppShell } from './components/layout/AppShell';
 
-import { LoginPage } from './pages/auth/LoginPage';
-import { DashboardPage } from './pages/dashboard/DashboardPage';
-import { EquipmentListPage } from './pages/equipment/EquipmentListPage';
-import { ProjectListPage } from './pages/projects/ProjectListPage';
-import { SiteListPage } from './pages/sites/SiteListPage';
-import { LiveAllocationPage } from './pages/allocations/LiveAllocationPage';
-import { MovementListPage } from './pages/movements/MovementListPage';
-import { OperatingHourListPage } from './pages/operating-hours/OperatingHourListPage';
-import { MaintenanceListPage } from './pages/maintenance/MaintenanceListPage';
-import { RepairListPage } from './pages/repairs/RepairListPage';
-import { RequirementListPage } from './pages/requirements/RequirementListPage';
-import { LiveReportsPage } from './pages/reports/LiveReportsPage';
-import { LiveAnalyticsPage } from './pages/analytics/LiveAnalyticsPage';
-import { AIAssistantPage } from './pages/ai/AIAssistantPage';
-import { LiveUsersPage } from './pages/admin/LiveUsersPage';
-import { LiveAuditPage } from './pages/admin/LiveAuditPage';
-import { LiveNotificationsPage } from './pages/notifications/LiveNotificationsPage';
-import { ProfilePage } from './pages/profile/ProfilePage';
-
 import { PERMISSIONS } from './auth/permissions';
+import { apiClient } from './api/client';
+import { synchronizeQueries } from './api/query-sync.js';
+
+const HistoricalImports = lazy(() => import('./pages/admin/HistoricalImports').then((module) => ({ default: module.HistoricalImports })));
+const AttachmentPanel = lazy(() => import('./components/ui/AttachmentPanel').then((module) => ({ default: module.AttachmentPanel })));
+const AcceptInvitationPage = lazy(() => import('./pages/auth/AcceptInvitationPage').then((module) => ({ default: module.AcceptInvitationPage })));
+const LoginPage = lazy(() => import('./pages/auth/LoginPage').then((module) => ({ default: module.LoginPage })));
+const DashboardPage = lazy(() => import('./pages/dashboard/DashboardPage').then((module) => ({ default: module.DashboardPage })));
+const EquipmentListPage = lazy(() => import('./pages/equipment/EquipmentListPage').then((module) => ({ default: module.EquipmentListPage })));
+const ProjectListPage = lazy(() => import('./pages/projects/ProjectListPage').then((module) => ({ default: module.ProjectListPage })));
+const SiteListPage = lazy(() => import('./pages/sites/SiteListPage').then((module) => ({ default: module.SiteListPage })));
+const AllocationWorkspace = lazy(() => import('./pages/allocations/AllocationWorkspace').then((module) => ({ default: module.AllocationWorkspace })));
+const MovementListPage = lazy(() => import('./pages/movements/MovementListPage').then((module) => ({ default: module.MovementListPage })));
+const OperatingHourListPage = lazy(() => import('./pages/operating-hours/OperatingHourListPage').then((module) => ({ default: module.OperatingHourListPage })));
+const MaintenanceListPage = lazy(() => import('./pages/maintenance/MaintenanceListPage').then((module) => ({ default: module.MaintenanceListPage })));
+const RepairListPage = lazy(() => import('./pages/repairs/RepairListPage').then((module) => ({ default: module.RepairListPage })));
+const LegacyRequirementsRoute = lazy(() => import('./pages/allocations/AllocationWorkspace').then((module) => ({ default: module.LegacyRequirementsRoute })));
+const LiveReportsPage = lazy(() => import('./pages/reports/LiveReportsPage').then((module) => ({ default: module.LiveReportsPage })));
+const LiveAnalyticsPage = lazy(() => import('./pages/analytics/LiveAnalyticsPage').then((module) => ({ default: module.LiveAnalyticsPage })));
+const AIAssistantPage = lazy(() => import('./pages/ai/AIAssistantPage').then((module) => ({ default: module.AIAssistantPage })));
+const LiveUsersPage = lazy(() => import('./pages/admin/LiveUsersPage').then((module) => ({ default: module.LiveUsersPage })));
+const LiveAuditPage = lazy(() => import('./pages/admin/LiveAuditPage').then((module) => ({ default: module.LiveAuditPage })));
+const LiveNotificationsPage = lazy(() => import('./pages/notifications/LiveNotificationsPage').then((module) => ({ default: module.LiveNotificationsPage })));
+const ProfilePage = lazy(() => import('./pages/profile/ProfilePage').then((module) => ({ default: module.ProfilePage })));
 
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      refetchOnWindowFocus: false,
+      refetchOnWindowFocus: true,
       retry: (failureCount, error) => {
         const status = error?.response?.status;
         if (status >= 400 && status < 500) return false;
@@ -45,6 +48,10 @@ const queryClient = new QueryClient({
     },
   },
 });
+for (const key of ['categories', 'scoped-projects', 'scoped-sites', 'project-options', 'site-options']) {
+  queryClient.setQueryDefaults([key], { staleTime: 5 * 60_000 });
+}
+synchronizeQueries(apiClient, queryClient);
 
 export function App() {
   return (
@@ -53,8 +60,8 @@ export function App() {
         <BrowserRouter>
           <Routes>
             {/* Public Auth Routes */}
-            <Route path="/login" element={<LoginPage />} />
-            <Route path="/accept-invitation" element={<AcceptInvitationPage />} />
+            <Route path="/login" element={<React.Suspense fallback={<RouteLoading />}><LoginPage /></React.Suspense>} />
+            <Route path="/accept-invitation" element={<React.Suspense fallback={<RouteLoading />}><AcceptInvitationPage /></React.Suspense>} />
 
             {/* Protected App Routes wrapped in AppShell */}
             <Route
@@ -74,8 +81,8 @@ export function App() {
               <Route path="sites" element={<ProtectedRoute requiredPermission={PERMISSIONS.SITES_READ}><SiteListPage /></ProtectedRoute>} />
 
               {/* Operations */}
-              <Route path="requirements" element={<ProtectedRoute requiredPermission={PERMISSIONS.REQUIREMENTS_READ}><RequirementListPage /></ProtectedRoute>} />
-              <Route path="allocations" element={<ProtectedRoute requiredPermission={PERMISSIONS.ALLOCATIONS_READ}><LiveAllocationPage /></ProtectedRoute>} />
+              <Route path="requirements" element={<ProtectedRoute requiredPermission={PERMISSIONS.REQUIREMENTS_READ}><LegacyRequirementsRoute /></ProtectedRoute>} />
+              <Route path="allocations" element={<AllocationWorkspace />} />
               <Route path="movements" element={<ProtectedRoute requiredPermission={PERMISSIONS.MOVEMENTS_READ}><MovementListPage /></ProtectedRoute>} />
               <Route path="operating-hours" element={<ProtectedRoute requiredPermission={PERMISSIONS.READINGS_READ}><OperatingHourListPage /></ProtectedRoute>} />
 

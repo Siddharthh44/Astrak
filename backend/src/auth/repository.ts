@@ -149,6 +149,11 @@ export type EquipmentDto = {
 };
 
 export type EquipmentListFilters = {
+  excludeDecommissioned?: boolean;
+  readingHistory?: boolean;
+  equipmentId?: string;
+  availableToday?: boolean;
+  deployedToday?: boolean;
   q?: string;
   status?: string;
   type?: string;
@@ -241,13 +246,13 @@ export interface AstrakRepository {
   touchSession(idHash: string, lastSeenAt: Date, idleExpiresAt: Date): Promise<boolean>;
   revokeSession(idHash: string, at: Date): Promise<void>;
   listProjects(actor: { role: HumanRole; projectIds: string[] }, page: number, pageSize: number, filters?: { q?: string; status?: string }, sort?: string, order?: 'asc' | 'desc'): Promise<{ rows: ProjectRecord[]; total: number }>;
-  listSites(actor: { role: HumanRole; projectIds: string[]; siteIds: string[] }, projectId: string | undefined, page: number, pageSize: number, status?: string, sort?: string, order?: 'asc' | 'desc'): Promise<{ rows: SiteRecord[]; total: number }>;
+  listSites(actor: { role: HumanRole; projectIds: string[]; siteIds: string[] }, projectId: string | undefined, page: number, pageSize: number, status?: string, sort?: string, order?: 'asc' | 'desc', q?: string): Promise<{ rows: SiteRecord[]; total: number }>;
   findEquipmentInScope(equipmentId: string, actor: { role: HumanRole; projectIds: string[]; siteIds: string[] }): Promise<EquipmentRecord | null>;
   listEquipment(actor: { role: HumanRole; projectIds: string[]; siteIds: string[] }, page: number, pageSize: number, filters?: EquipmentListFilters, sort?: string, order?: 'asc' | 'desc'): Promise<{ rows: EquipmentDto[]; total: number }>;
   findEquipmentDetail(equipmentId: string, actor: { role: HumanRole; projectIds: string[]; siteIds: string[] }): Promise<EquipmentDto | null>;
   createEquipment(actor: Actor, input: EquipmentCreateInput, requestId: string): Promise<EquipmentDto>;
   updateEquipment(actor: Actor, equipmentId: string, input: EquipmentUpdateInput, requestId: string): Promise<EquipmentDto>;
-  listReadings(equipmentId: string, actor: { role: HumanRole; projectIds: string[]; siteIds: string[] }, page: number, pageSize: number, filters?: { status?: string; from?: Date; to?: Date }, sort?: string, order?: 'asc' | 'desc'): Promise<{ rows: ReadingRecord[]; total: number }>;
+  listReadings(equipmentId: string, actor: { role: HumanRole; projectIds: string[]; siteIds: string[] }, page: number, pageSize: number, filters?: { status?: string; from?: Date; to?: Date; view?: 'correction-candidates' | 'corrections' }, sort?: string, order?: 'asc' | 'desc'): Promise<{ rows: ReadingRecord[]; total: number }>;
   findProjectInScope(projectId: string, actor: { role: HumanRole; projectIds: string[] }): Promise<ProjectRecord | null>;
   findSiteInScope(siteId: string, actor: { role: HumanRole; projectIds: string[]; siteIds: string[] }): Promise<SiteRecord | null>;
   createProject(actor: Actor, input: ProjectCreateInput, requestId: string): Promise<ProjectRecord>;

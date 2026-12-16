@@ -1,6 +1,8 @@
 import { MaintenanceOperations } from './MaintenanceOperations';
-import React, { useState, useEffect, useCallback } from 'react';
-import { equipmentApi } from '../../api/equipment.api';
+import React, { useState } from 'react';
+import { useScopedOptions } from '../../api/scoped-options';
+import { useQuery } from '@tanstack/react-query';
+import { useSearchParams } from 'react-router-dom';
 import { maintenanceApi } from '../../api/maintenance.api';
 import { MaintenanceAlert } from '../../components/ui/MaintenanceAlert';
 import { StatusBadge } from '../../components/ui/StatusBadge';
@@ -25,15 +27,38 @@ import {
 
 export function MaintenanceListPage() {
   const { user, hasPermission } = useAuth();
-  const [equipmentList, setEquipmentList] = useState([]);
-  const [workOrders, setWorkOrders] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [selectedEquipmentId, setSelectedEquipmentId] = useState('');
-  const [liveMaintenanceSummary, setLiveMaintenanceSummary] = useState(null);
-  const [equipmentError, setEquipmentError] = useState(null);
+  const [params, setParams] = useSearchParams();
+  const fleet = useScopedOptions('scoped-equipment');
+  const orders = useScopedOptions('scoped-work-orders');
+  const equipmentList = fleet.data || [];
+  const workOrders = orders.data || [];
+  const requestedEquipmentId = params.get('equipmentId');
+  const selectedEquipmentId = equipmentList.some(eq => eq.id === requestedEquipmentId)
+    ? requestedEquipmentId
+    : requestedEquipmentId ? '' : equipmentList[0]?.id || '';
+  const setSelectedEquipmentId = (id) => setParams(id ? { equipmentId: id } : {});
+  const loadFleetData = fleet.refetch;
+  const loadWorkOrders = orders.refetch;
+  const loading = orders.isPending;
+  const equipmentError = fleet.error?.response?.data?.error?.message || fleet.error?.message;
+  const summary = useQuery({
+    queryKey: ['maintenance-summary', selectedEquipmentId],
+    queryFn: () => maintenanceApi.getEquipmentMaintenance(selectedEquipmentId),
+    enabled: !!selectedEquipmentId,
+  });
+  const liveMaintenanceSummary = summary.data?.data?.data?.maintenanceSummary || null;
+  const queryError = orders.error || summary.error;
 
   // Active view tab
-  const [activeTab, setActiveTab] = useState('orders'); // 'orders' or 'cycles'
+  const [activeTab, setActiveTab] = useState(() => params.get('tab') === 'cycles' ? 'cycles' : 'orders');
+  const [alertFilter, setAlertFilter] = useState(() => params.get('alerts'));
+  const onlyAlerts = ['all', 'critical'].includes(alertFilter);
+  const cycleEquipment = equipmentList.filter(eq => {
+    if (requestedEquipmentId && eq.id !== requestedEquipmentId) return false;
+    const value = eq.id === selectedEquipmentId && liveMaintenanceSummary ? liveMaintenanceSummary : eq.maintenanceSummary;
+    const levels = alertFilter === 'critical' ? ['DUE', 'OVERDUE'] : ['UPCOMING', 'DUE', 'OVERDUE'];
+    return !onlyAlerts || levels.includes(getMaintenanceDisplay(value).alertLevel);
+  });
 
   // Modals & form state
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -54,6 +79,7 @@ export function MaintenanceListPage() {
   const [completeHours, setCompleteHours] = useState('');
   const [technician, setTechnician] = useState('');
   const [actionsTaken, setActionsTaken] = useState('');
+  const [completionParts, setCompletionParts] = useState([]);
   const [completing, setCompleting] = useState(false);
   const [completeError, setCompleteError] = useState(null);
 
@@ -64,61 +90,8 @@ export function MaintenanceListPage() {
 
   // Action toast/banner
   const [actionSuccess, setActionSuccess] = useState(null);
-  const [globalError, setGlobalError] = useState(null);
-
-  // Fetch equipment list and live maintenance summary
-  const loadFleetData = useCallback(async () => {
-    setEquipmentError(null);
-    try {
-      const eqRes = await equipmentApi.getEquipmentList({ page: 1, pageSize: 100 });
-      const list = eqRes.data?.data || [];
-      setEquipmentList(list);
-      setSelectedEquipmentId((current) => list.some((eq) => eq.id === current) ? current : list[0]?.id || '');
-      setNewOrder((current) => ({ ...current, equipmentId: list.some((eq) => eq.id === current.equipmentId) ? current.equipmentId : list[0]?.id || '' }));
-    } catch (err) {
-      setEquipmentList([]);
-      setSelectedEquipmentId('');
-      setEquipmentError(err.response?.data?.error?.message || err.message || 'Failed to load equipment');
-      setGlobalError(err.response?.data?.error?.message || err.message || 'Failed to load equipment');
-    }
-  }, []);
-
-  const loadSelectedMaintenance = useCallback(async () => {
-    if (!selectedEquipmentId) {
-      setLiveMaintenanceSummary(null);
-      return;
-    }
-    try {
-      const maintRes = await maintenanceApi.getEquipmentMaintenance(selectedEquipmentId);
-      setLiveMaintenanceSummary(maintRes.data?.data?.maintenanceSummary || null);
-    } catch (err) {
-      setLiveMaintenanceSummary(null);
-      setGlobalError(err.response?.data?.error?.message || err.message || 'Failed to load maintenance summary');
-    }
-  }, [selectedEquipmentId]);
-
-  // Fetch work orders
-  const loadWorkOrders = useCallback(async () => {
-    setLoading(true);
-    setGlobalError(null);
-    try {
-      const res = await maintenanceApi.getWorkOrders();
-      setWorkOrders(res.data?.data || []);
-    } catch (err) {
-      setGlobalError(err.response?.data?.error?.message || err.message || 'Failed to load work orders');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    loadFleetData();
-    loadWorkOrders();
-  }, [loadFleetData, loadWorkOrders]);
-
-  useEffect(() => {
-    loadSelectedMaintenance();
-  }, [loadSelectedMaintenance]);
+  const [actionError, setGlobalError] = useState(null);
+  const globalError = actionError || queryError?.response?.data?.error?.message || queryError?.message;
 
   const canCreate = hasPermission(PERMISSIONS.MAINTENANCE_CREATE);
   const canUpdate = hasPermission(PERMISSIONS.MAINTENANCE_UPDATE);
@@ -154,8 +127,6 @@ export function MaintenanceListPage() {
       await maintenanceApi.createWorkOrder({...payload, safetyHold: newOrder.safetyHold});
       setActionSuccess('Work order created successfully.');
       setShowCreateModal(false);
-      loadWorkOrders();
-      loadFleetData();
     } catch (err) {
       setCreateError(err.response?.data?.error?.message || err.message || 'Failed to create work order');
     } finally {
@@ -169,7 +140,6 @@ export function MaintenanceListPage() {
     try {
       await maintenanceApi.startWorkOrder(orderId);
       setActionSuccess('Work order marked IN_PROGRESS.');
-      loadWorkOrders();
     } catch (err) {
       setGlobalError(err.response?.data?.error?.message || err.message || 'Failed to start work order');
     }
@@ -180,7 +150,6 @@ export function MaintenanceListPage() {
     try {
       await maintenanceApi.updateTask(orderId, taskId, { status: 'COMPLETED' });
       setActionSuccess('Task updated to COMPLETED.');
-      loadWorkOrders();
     } catch (err) {
       setGlobalError(err.response?.data?.error?.message || err.message || 'Failed to update task');
     }
@@ -195,6 +164,9 @@ export function MaintenanceListPage() {
     setCompleteHours(verifiedHours !== '' ? String(verifiedHours) : '');
     setTechnician(user?.fullName || '');
     setActionsTaken('');
+    setCompletionParts((order.parts || []).map(part => ({
+      ...part, quantity: String(part.quantity), unit: part.unit || '', key: crypto.randomUUID(),
+    })));
     setCompleteError(null);
   };
 
@@ -209,6 +181,11 @@ export function MaintenanceListPage() {
       setCompleteError('Maintenance hours must be a valid non-negative number.');
       return;
     }
+    if (completionParts.some(part => !part.name.trim() || part.quantity === '' ||
+      !Number.isFinite(Number(part.quantity)) || Number(part.quantity) < 0)) {
+      setCompleteError('Enter a part name and a valid quantity for each part.');
+      return;
+    }
 
     setCompleting(true);
     try {
@@ -216,12 +193,13 @@ export function MaintenanceListPage() {
         maintenanceHours: hoursNum,
         technician: technician.trim() || null,
         actionsTaken: actionsTaken.trim() || null,
+        parts: completionParts.map(({ name, quantity, unit }) => ({
+          name: name.trim(), quantity: Number(quantity), unit: unit.trim() || null,
+        })),
       });
 
       setActionSuccess('Work order submitted for verification (AWAITING_VERIFICATION).');
       setCompletingOrderId(null);
-      loadWorkOrders();
-      loadFleetData();
     } catch (err) {
       setCompleteError(err.response?.data?.error?.message || err.message || 'Failed to submit completion');
     } finally {
@@ -235,8 +213,6 @@ export function MaintenanceListPage() {
     try {
       await maintenanceApi.verifyWorkOrder(orderId, 'VERIFY');
       setActionSuccess('Work order verified and completed. The backend updates the baseline only for eligible preventive work.');
-      loadWorkOrders();
-      loadFleetData();
     } catch (err) {
       setGlobalError(err.response?.data?.error?.message || err.message || 'Verification failed');
     }
@@ -256,8 +232,6 @@ export function MaintenanceListPage() {
       setActionSuccess('Work order returned to IN_PROGRESS for rectification.');
       setRejectingOrderId(null);
       setRejectReason('');
-      loadWorkOrders();
-      loadFleetData();
     } catch (err) {
       setRejectError(err.response?.data?.error?.message || err.message || 'Rejection failed');
     }
@@ -283,7 +257,7 @@ export function MaintenanceListPage() {
         <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
           <button
             className="btn btn-secondary btn-sm"
-            onClick={() => { loadFleetData(); loadWorkOrders(); }}
+            onClick={() => { loadFleetData(); loadWorkOrders(); if (selectedEquipmentId) summary.refetch(); }}
             disabled={loading}
             title="Refresh maintenance data"
           >
@@ -291,7 +265,7 @@ export function MaintenanceListPage() {
             <span>Refresh</span>
           </button>
           {canCreate && equipmentList.length > 0 && (
-            <button className="btn btn-primary" onClick={() => { setCreateError(null); setNewOrder((current) => ({ ...current, equipmentId: selectedEquipmentId || equipmentList[0].id })); setShowCreateModal(true); }}>
+            <button className="btn btn-primary" onClick={() => { setCreateError(null); setNewOrder((order) => ({ ...order, equipmentId: selectedEquipmentId || equipmentList[0]?.id || '' })); setShowCreateModal(true); }}>
               <Plus size={16} />
               <span>Create Work Order</span>
             </button>
@@ -329,11 +303,8 @@ export function MaintenanceListPage() {
         </div>
       )}
 
-      <div className="card" style={{ marginBottom: '1.5rem' }}>
-        Fleet-wide maintenance totals are unavailable. The lists below may contain only the first page of results.
-      </div>
-
-      <MaintenanceOperations equipment={equipmentList} onChanged={() => { loadFleetData(); loadWorkOrders(); loadSelectedMaintenance(); }} />
+      {!fleet.isPending && requestedEquipmentId && !selectedEquipmentId && <p role="alert">The requested equipment is unavailable in your scope.</p>}
+      <MaintenanceOperations equipment={equipmentList} initialOrderId={params.get('workOrderId') || ''} />
       {/* Tabs */}
       <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1rem', borderBottom: '1px solid var(--color-border)' }}>
         <button
@@ -403,7 +374,7 @@ export function MaintenanceListPage() {
                       <button
                         className="btn btn-primary btn-sm"
                         style={{ marginTop: '1rem' }}
-                        onClick={() => { setCreateError(null); setShowCreateModal(true); }}
+                        onClick={() => { setCreateError(null); setNewOrder((order) => ({ ...order, equipmentId: selectedEquipmentId || equipmentList[0]?.id || '' })); setShowCreateModal(true); }}
                       >
                         <Plus size={14} />
                         <span>Create Preventive Work Order</span>
@@ -570,6 +541,9 @@ export function MaintenanceListPage() {
       {/* Tab 2: Fleet 250h Threshold Status Table */}
       {activeTab === 'cycles' && (
         <div className="table-container">
+          <label><input type="checkbox" checked={onlyAlerts} onChange={event => setAlertFilter(event.target.checked ? 'all' : null)} />
+            {alertFilter === 'critical' ? ' Show due or overdue maintenance' : ' Show upcoming, due, or overdue maintenance'}
+          </label>
           <table className="data-table">
             <thead>
               <tr>
@@ -584,7 +558,8 @@ export function MaintenanceListPage() {
               </tr>
             </thead>
             <tbody>
-              {equipmentList.map((eq) => {
+              {cycleEquipment.length === 0 && <tr><td colSpan={8}>No matching equipment.</td></tr>}
+              {cycleEquipment.map((eq) => {
                 const summary = eq.id === selectedEquipmentId && liveMaintenanceSummary ? liveMaintenanceSummary : eq.maintenanceSummary;
                 const maint = getMaintenanceDisplay(summary);
                 const pct = maint.progressPercent;
@@ -918,6 +893,26 @@ export function MaintenanceListPage() {
                 />
               </div>
 
+              <fieldset>
+                <legend>Parts used</legend>
+                {completionParts.map(part => {
+                  const update = (field, value) => setCompletionParts(current => current.map(item =>
+                    item.key === part.key ? { ...item, [field]: value } : item));
+                  return (
+                    <div key={part.key} style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                      <label>Part name <input required maxLength={200} value={part.name} onChange={e => update('name', e.target.value)} /></label>
+                      <label>Quantity <input required type="number" min="0" step="any" value={part.quantity} onChange={e => update('quantity', e.target.value)} /></label>
+                      <label>Unit <input maxLength={80} value={part.unit} onChange={e => update('unit', e.target.value)} /></label>
+                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => setCompletionParts(current =>
+                        current.filter(item => item.key !== part.key))}>Remove part</button>
+                    </div>
+                  );
+                })}
+                <button type="button" className="btn btn-secondary btn-sm" disabled={completionParts.length >= 500}
+                  onClick={() => setCompletionParts(current => [
+                    ...current, { key: crypto.randomUUID(), name: '', quantity: '1', unit: '' },
+                  ])}>Add part</button>
+              </fieldset>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
                 <button
                   type="button"

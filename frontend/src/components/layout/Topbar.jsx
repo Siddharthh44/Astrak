@@ -4,7 +4,9 @@ import { NavLink, useLocation } from 'react-router-dom';
 import { useAuth } from '../../auth/useAuth';
 import { ROLE_LABELS } from '../../utils/constants';
 import { notificationsApi } from '../../api/notifications.api';
-import { Menu, Sun, Moon, Bell, LogOut, ChevronRight } from 'lucide-react';
+import { Breadcrumb, BreadcrumbItem, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from '@/components/shadcn/breadcrumb';
+import { Avatar, AvatarFallback } from '@/components/shadcn/avatar';
+import { Menu, Sun, Moon, Bell, LogOut } from 'lucide-react';
 
 const ROUTE_TITLES = {
   '/dashboard': 'Dashboard',
@@ -13,8 +15,7 @@ const ROUTE_TITLES = {
   '/projects': 'Projects',
   '/sites': 'Sites & Yards',
   '/attachments': 'Attachments',
-  '/requirements': 'Requirements',
-  '/allocations': 'Allocations',
+  '/allocations': 'Requirements & Allocations',
   '/movements': 'Movement Logs',
   '/operating-hours': 'Operating Hours',
   '/maintenance': 'Preventive Maintenance',
@@ -28,7 +29,7 @@ const ROUTE_TITLES = {
   '/profile': 'My Profile',
 };
 
-export function Topbar({ onToggleMobile }) {
+export function Topbar({ onToggleMobile, menuButton, isMobileOpen }) {
   const { user, role, theme, toggleTheme, logout, hasPermission } = useAuth();
   const location = useLocation();
   const { data: unreadResponse, isError: unreadError } = useQuery({
@@ -51,19 +52,25 @@ export function Topbar({ onToggleMobile }) {
     <header className="app-topbar">
       <div className="topbar-left">
         <button
+          type="button"
+          ref={menuButton}
           className="btn-icon mobile-menu-btn"
           onClick={onToggleMobile}
-          title="Toggle Navigation"
-          aria-label="Toggle Navigation"
+          title="Open navigation"
+          aria-label="Open navigation"
+          aria-expanded={isMobileOpen}
+          aria-haspopup="dialog"
         >
           <Menu size={20} />
         </button>
 
-        <nav aria-label="Breadcrumb" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.85rem' }}>
-          <span style={{ fontWeight: 600, color: 'var(--color-text-secondary)' }}>Astrak</span>
-          <ChevronRight size={14} style={{ color: 'var(--color-text-muted)' }} />
-          <span style={{ fontWeight: 600, color: 'var(--color-text-primary)' }}>{pageTitle}</span>
-        </nav>
+        <Breadcrumb>
+          <BreadcrumbList>
+            <BreadcrumbItem>Astrak</BreadcrumbItem>
+            <BreadcrumbSeparator />
+            <BreadcrumbItem><BreadcrumbPage>{pageTitle}</BreadcrumbPage></BreadcrumbItem>
+          </BreadcrumbList>
+        </Breadcrumb>
       </div>
 
       <div className="topbar-right">
@@ -113,24 +120,12 @@ export function Topbar({ onToggleMobile }) {
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginLeft: '0.5rem', paddingLeft: '0.75rem', borderLeft: '1px solid var(--color-border)' }}>
           <NavLink
             to="/profile"
-            style={{
-              width: '32px',
-              height: '32px',
-              borderRadius: '9999px',
-              background: 'var(--color-primary)',
-              color: '#fff',
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontSize: '0.75rem',
-              fontWeight: 700,
-              textDecoration: 'none',
-            }}
+            aria-label="My Profile"
             title={user?.fullName || 'Profile'}
           >
-            {initials}
+            <Avatar><AvatarFallback className="topbar-avatar">{initials}</AvatarFallback></Avatar>
           </NavLink>
-          <div style={{ textAlign: 'left', lineHeight: 1.25 }}>
+          <div className="topbar-person" style={{ textAlign: 'left', lineHeight: 1.25 }}>
             <div style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--color-text-primary)' }}>{user?.fullName}</div>
             <div style={{ fontSize: '0.7rem', color: 'var(--color-text-secondary)' }}>{ROLE_LABELS[role] || role}</div>
           </div>

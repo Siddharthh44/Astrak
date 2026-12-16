@@ -1,20 +1,101 @@
-import { ReadingCorrections } from './ReadingCorrections';
-import React, { useState, useEffect, useCallback } from 'react';
-import { Clock, Plus, CheckCircle, XCircle, AlertCircle, RefreshCw, Filter, Check, X } from 'lucide-react';
+import { MeterEvents, ReadingCorrections } from './ReadingCorrections';
+import React, { useState } from 'react';
+import { Clock, Plus, CheckCircle, AlertCircle, RefreshCw, Check, X } from 'lucide-react';
 import { StatusBadge } from '../../components/ui/StatusBadge';
 import { useAuth } from '../../auth/useAuth';
 import { PERMISSIONS } from '../../auth/permissions';
 import { readingsApi } from '../../api/readings.api';
 import { equipmentApi } from '../../api/equipment.api';
+import { SearchCombobox, equipmentOptionLabel } from '../../components/ui/SearchCombobox';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/shadcn/tabs';
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/shadcn/dialog';
+import { PageHeader } from '../../components/ui/PageHeader';
+import { useQuery } from '@tanstack/react-query';
+import { useSearchParams } from 'react-router-dom';
 export function OperatingHourListPage() {
+  const { hasPermission } = useAuth();
+  const [params, setParams] = useSearchParams();
+  const canCorrect = hasPermission(PERMISSIONS.READINGS_CORRECT);
+  const requestedTab = params.get('tab');
+  const tab = canCorrect && ['corrections', 'meter-events'].includes(requestedTab) ? requestedTab : 'readings';
+  return (
+    <>
+      <PageHeader title="Operating Hours & Utilization Readings"
+        description="Submit cumulative hours for verification, review reading history, and record physical meter changes." />
+      <Tabs value={tab} activationMode="manual" onValueChange={value => setParams(current => {
+        const next = new URLSearchParams(current);
+        if (value === 'readings') next.delete('tab');
+        else next.set('tab', value);
+        return next;
+      })}>
+        <TabsList className="workspace-tabs" aria-label="Operating hours workspace">
+          <TabsTrigger value="readings">Operating Hour Readings</TabsTrigger>
+          {canCorrect && <TabsTrigger value="corrections">Reading Corrections</TabsTrigger>}
+          {canCorrect && <TabsTrigger value="meter-events">Meter Events</TabsTrigger>}
+        </TabsList>
+        <TabsContent value="readings"><OperatingReadings /></TabsContent>
+        {canCorrect && <TabsContent value="corrections"><ReadingCorrections /></TabsContent>}
+        {canCorrect && <TabsContent value="meter-events"><MeterEvents /></TabsContent>}
+      </Tabs>
+    </>
+  );
+}
+
+function OperatingReadings() {
   const { user, hasPermission } = useAuth();
-  const [equipmentList, setEquipmentList] = useState([]);
-  const [selectedEquipmentId, setSelectedEquipmentId] = useState('');
-  const [equipmentLoading, setEquipmentLoading] = useState(true);
-  const [equipmentError, setEquipmentError] = useState(null);
-  const [readings, setReadings] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  const [params, setParams] = useSearchParams();
+  const requestedEquipmentId = params.get('equipmentId');
+  const [page, setPage] = useState(1);
+  const detail = useQuery({
+    queryKey: ['equipment', 'reading-target', requestedEquipmentId],
+    queryFn: async () => {
+      try {
+        return (await equipmentApi.getEquipmentById(requestedEquipmentId)).data.data;
+      } catch (error) {
+        if (error.response?.status !== 404) throw error;
+        const response = await equipmentApi.getEquipmentList({ equipmentId: requestedEquipmentId, readingHistory: 'true', pageSize: 1 });
+        const [archived] = response.data.data;
+        if (!archived) throw error;
+        return archived;
+      }
+    },
+    enabled: !!requestedEquipmentId,
+  });
+  const linkedEquipment = detail.data;
+  const history = params.get('history') === 'decommissioned' || linkedEquipment?.currentStatus === 'DECOMMISSIONED';
+  const lookupParams = history ? { readingHistory: 'true' } : { excludeDecommissioned: 'true' };
+  const firstAsset = useQuery({
+    queryKey: ['equipment', 'reading-default', lookupParams],
+    queryFn: () => equipmentApi.getEquipmentList({ pageSize: 1, ...lookupParams }),
+    enabled: !requestedEquipmentId,
+  });
+  const selectedEquipment = requestedEquipmentId ? linkedEquipment : firstAsset.data?.data?.data?.[0];
+  const selectedEquipmentId = selectedEquipment?.id;
+  const setSelectedEquipmentId = (id, archived = history) => {
+    setPage(1);
+    setParams(current => {
+      const next = new URLSearchParams(current);
+      if (id) next.set('equipmentId', id);
+      else next.delete('equipmentId');
+      if (archived) next.set('history', 'decommissioned');
+      else next.delete('history');
+      return next;
+    });
+  };
+  const equipmentError = detail.error?.response?.data?.error?.message || detail.error?.message ||
+    firstAsset.error?.response?.data?.error?.message || firstAsset.error?.message;
+  const loadEquipment = requestedEquipmentId ? detail.refetch : firstAsset.refetch;
+  const query = useQuery({
+    queryKey: ['hour-readings', selectedEquipmentId, page],
+    queryFn: () => readingsApi.getReadings(selectedEquipmentId, { page }),
+    enabled: !!selectedEquipmentId,
+  });
+  const readings = query.data?.data?.data || [];
+  const totalPages = Math.max(query.data?.data?.meta?.totalPages || 0, 1);
+  const loading = query.isLoading;
+  const fetchReadings = query.refetch;
+  const [actionError, setError] = useState(null);
+  const error = actionError || query.error?.response?.data?.error?.message || query.error?.message;
   const [actionSuccess, setActionSuccess] = useState(null);
 
   // Form modal state
@@ -22,7 +103,10 @@ export function OperatingHourListPage() {
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState(null);
   const [submittedHours, setSubmittedHours] = useState('');
-  const [readAt, setReadAt] = useState(() => new Date().toISOString().slice(0, 16));
+  const [readAt, setReadAt] = useState(() => {
+    const now = new Date();
+    return new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+  });
   const [source, setSource] = useState('MANUAL');
   const [remarks, setRemarks] = useState('');
 
@@ -31,52 +115,9 @@ export function OperatingHourListPage() {
   const [rejectReason, setRejectReason] = useState('');
   const [rejectError, setRejectError] = useState(null);
 
-  const loadEquipment = useCallback(async () => {
-    setEquipmentLoading(true);
-    setEquipmentError(null);
-    try {
-      const res = await equipmentApi.getEquipmentList({ page: 1, pageSize: 100 });
-      const list = res.data?.data || [];
-      setEquipmentList(list);
-      setSelectedEquipmentId((current) => list.some((eq) => eq.id === current) ? current : list[0]?.id || '');
-    } catch (err) {
-      setEquipmentList([]);
-      setSelectedEquipmentId('');
-      setEquipmentError(err.response?.data?.error?.message || err.message || 'Failed to load equipment');
-    } finally {
-      setEquipmentLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    loadEquipment();
-  }, [loadEquipment]);
-
-  // Fetch readings for selected equipment
-  const fetchReadings = useCallback(() => {
-    if (!selectedEquipmentId) { setReadings([]); setLoading(false); return; }
-    setLoading(true);
-    setError(null);
-    readingsApi
-      .getReadings(selectedEquipmentId)
-      .then((res) => {
-        setReadings(res.data?.data || []);
-        setLoading(false);
-      })
-      .catch((err) => {
-        setError(err.response?.data?.error?.message || err.message || 'Failed to load readings');
-        setLoading(false);
-      });
-  }, [selectedEquipmentId]);
-
-  useEffect(() => {
-    fetchReadings();
-  }, [fetchReadings]);
-
-  const selectedEquipment = equipmentList.find((e) => e.id === selectedEquipmentId);
-
   const handleSubmitReading = async (e) => {
     e.preventDefault();
+    if (!selectedEquipment || selectedEquipment.currentStatus === 'DECOMMISSIONED' || submitting) return;
     setFormError(null);
     const hoursNum = parseFloat(submittedHours);
 
@@ -101,7 +142,6 @@ export function OperatingHourListPage() {
       setShowSubmitModal(false);
       setSubmittedHours('');
       setRemarks('');
-      fetchReadings();
     } catch (err) {
       setFormError(err.response?.data?.error?.message || err.message || 'Submission failed');
     } finally {
@@ -115,8 +155,6 @@ export function OperatingHourListPage() {
     try {
       await readingsApi.verifyReading(readingId, 'VERIFY');
       setActionSuccess('Reading verified successfully.');
-      fetchReadings();
-      loadEquipment();
     } catch (err) {
       setError(err.response?.data?.error?.message || err.message || 'Failed to verify reading');
     }
@@ -134,34 +172,24 @@ export function OperatingHourListPage() {
       setActionSuccess('Reading rejected.');
       setRejectingReadingId(null);
       setRejectReason('');
-      fetchReadings();
     } catch (err) {
       setRejectError(err.response?.data?.error?.message || err.message || 'Failed to reject reading');
     }
   };
 
-  const canSubmit = hasPermission(PERMISSIONS.READINGS_SUBMIT);
+  const canSubmit = hasPermission(PERMISSIONS.READINGS_SUBMIT) && !!selectedEquipment && !history;
   const canVerify = hasPermission(PERMISSIONS.READINGS_VERIFY) && user?.role === 'MAINTENANCE_ENGINEER';
 
   return (
     <div>
-      <ReadingCorrections equipmentId={selectedEquipmentId} readings={readings} onChanged={() => { fetchReadings(); loadEquipment(); }} />
-      {/* Page Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem', flexWrap: 'wrap', gap: '1rem' }}>
-        <div>
-          <h1 style={{ fontSize: '1.5rem', fontWeight: 700 }}>Operating Hours & Utilization Readings</h1>
-          <p style={{ color: 'var(--color-text-secondary)', fontSize: '0.875rem' }}>
-            Meter submissions, non-negative validation, and verification by Maintenance Engineers
-          </p>
-        </div>
-
+      <div className="record-actions justify-end mb-4">
         <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-          <button className="btn btn-secondary btn-sm" onClick={fetchReadings} disabled={loading} title="Refresh readings list">
-            <RefreshCw size={14} className={loading ? 'spin' : ''} />
+          <button className="btn btn-secondary btn-sm" onClick={fetchReadings} disabled={!selectedEquipmentId || query.isFetching} title="Refresh readings list">
+            <RefreshCw size={14} className={query.isFetching ? 'spin' : ''} />
             <span>Refresh</span>
           </button>
           {canSubmit && (
-            <button className="btn btn-primary" onClick={() => { setFormError(null); setShowSubmitModal(true); }}>
+            <button className="btn btn-primary" disabled={!selectedEquipment} onClick={() => { setFormError(null); setShowSubmitModal(true); }}>
               <Plus size={16} />
               <span>Submit Reading</span>
             </button>
@@ -202,34 +230,22 @@ export function OperatingHourListPage() {
       {/* Equipment Selector Banner */}
       <div className="card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '1rem' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-            <Filter size={16} style={{ color: 'var(--color-text-muted)' }} />
-            <label style={{ fontSize: '0.875rem', fontWeight: 600 }}>Target Equipment Unit:</label>
-            <select
-              disabled={equipmentLoading || equipmentList.length === 0}
-              value={selectedEquipmentId}
-              onChange={(e) => setSelectedEquipmentId(e.target.value)}
-              style={{
-                padding: '0.5rem 0.75rem',
-                borderRadius: 'var(--radius-md)',
-                border: '1px solid var(--color-border)',
-                backgroundColor: 'var(--color-surface)',
-                color: 'var(--color-text-primary)',
-                fontWeight: 600,
-              }}
-            >
-              {equipmentList.map((eq) => (
-                <option key={eq.id} value={eq.id}>
-                  {eq.equipmentCode} — {eq.name}
-                </option>
-              ))}
-            </select>
+          <div className="record-actions items-end">
+            <label className="filter-field">Equipment history
+              <select aria-label="Equipment history" value={history ? 'decommissioned' : 'active'} onChange={event => setSelectedEquipmentId('', event.target.value === 'decommissioned')}>
+                <option value="active">Active equipment</option>
+                <option value="decommissioned">Decommissioned equipment</option>
+              </select>
+            </label>
+            <SearchCombobox label="Target Equipment Unit" endpoint="/equipment" params={{ ...lookupParams, pageSize: 20 }}
+              selected={selectedEquipment} onSelect={row => setSelectedEquipmentId(row.id)} format={equipmentOptionLabel}
+              placeholder={history ? 'Select decommissioned equipment' : 'Select active equipment'} />
           </div>
 
           {selectedEquipment && (
             <div style={{ display: 'flex', gap: '1.5rem', fontSize: '0.8125rem' }}>
               <div>
-                <span style={{ color: 'var(--color-text-muted)' }}>Latest Verified: </span>
+                <span style={{ color: 'var(--color-text-secondary)' }}>Cumulative verified hours: </span>
                 <strong style={{ color: 'var(--color-primary)' }}>{selectedEquipment.latestVerifiedHours ?? 'None'} hrs</strong>
               </div>
               <div>
@@ -325,7 +341,7 @@ export function OperatingHourListPage() {
                       {r.verifiedById ? `${r.verifiedById.slice(0, 8)}...` : 'Pending'}
                     </td>
                     <td style={{ fontSize: '0.8125rem', maxWidth: '200px' }}>
-                      {r.remarks || '—'}
+                      {r.correctionReason ? `Correction: ${r.correctionReason}` : r.remarks || '—'}
                     </td>
                     <td>
                       {r.status === 'SUBMITTED' && canVerify ? (
@@ -360,7 +376,7 @@ export function OperatingHourListPage() {
                         )
                       ) : (
                         <span style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>
-                          {r.status === 'VERIFIED' ? 'Verified' : r.status === 'REJECTED' ? 'Rejected' : 'Awaiting Review'}
+                          {r.status === 'VERIFIED' ? 'Verified' : r.status === 'REJECTED' ? 'Rejected' : r.status === 'SUPERSEDED' ? 'Superseded' : 'Awaiting Review'}
                         </span>
                       )}
                     </td>
@@ -372,31 +388,18 @@ export function OperatingHourListPage() {
         </table>
       </div>
 
-      {/* Submit Reading Modal */}
-      {showSubmitModal && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(0,0,0,0.5)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1000,
-            padding: '1rem',
-          }}
-        >
-          <div className="card" style={{ maxWidth: '500px', width: '100%', padding: '1.75rem' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
-              <h2 style={{ fontSize: '1.25rem', fontWeight: 700 }}>Submit Operating Reading</h2>
-              <button
-                onClick={() => setShowSubmitModal(false)}
-                style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--color-text-muted)' }}
-              >
-                <X size={20} />
-              </button>
-            </div>
+      {selectedEquipmentId && totalPages > 1 && <nav className="table-pagination" aria-label="Operating reading pages">
+        <span>Page {page} of {totalPages}</span>
+        <div className="record-actions">
+          <button type="button" className="btn btn-secondary btn-sm" disabled={page <= 1 || loading} onClick={() => setPage(page - 1)}>Previous</button>
+          <button type="button" className="btn btn-secondary btn-sm" disabled={page >= totalPages || loading} onClick={() => setPage(page + 1)}>Next</button>
+        </div>
+      </nav>}
 
+      <Dialog open={showSubmitModal && canSubmit} onOpenChange={open => { if (!submitting) setShowSubmitModal(open); }}>
+        <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
+          <DialogTitle>Submit Operating Reading</DialogTitle>
+          <DialogDescription>Enter cumulative operating hours for independent verification.</DialogDescription>
             {formError && (
               <div
                 style={{
@@ -427,12 +430,13 @@ export function OperatingHourListPage() {
               </div>
 
               <div style={{ marginBottom: '1rem' }}>
-                <label style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, marginBottom: '0.375rem' }}>
-                  Current Meter Reading (Hours) *
+                <label htmlFor="submitted-operating-hours" style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, marginBottom: '0.375rem' }}>
+                  Cumulative operating hours *
                 </label>
                 <input
+                  id="submitted-operating-hours"
                   type="number"
-                  step="0.1"
+                  step="any"
                   min="0"
                   required
                   placeholder={selectedEquipment?.latestVerifiedHours == null ? 'Enter reading' : `Must be >= ${selectedEquipment.latestVerifiedHours}`}
@@ -441,15 +445,16 @@ export function OperatingHourListPage() {
                   style={{ width: '100%', padding: '0.5rem 0.75rem', borderRadius: 'var(--radius-md)', border: '1px solid var(--color-border)', backgroundColor: 'var(--color-surface)', outline: 'none' }}
                 />
                 <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', marginTop: '0.25rem' }}>
-                  Previous verified reading: {selectedEquipment?.latestVerifiedHours == null ? 'Unavailable' : `${selectedEquipment.latestVerifiedHours} hrs`}
+                  Previous verified cumulative hours: {selectedEquipment?.latestVerifiedHours == null ? 'Unavailable' : `${selectedEquipment.latestVerifiedHours} hrs`}
                 </div>
               </div>
 
               <div style={{ marginBottom: '1rem' }}>
-                <label style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, marginBottom: '0.375rem' }}>
+                <label htmlFor="operating-reading-at" style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, marginBottom: '0.375rem' }}>
                   Reading Timestamp *
                 </label>
                 <input
+                  id="operating-reading-at"
                   type="datetime-local"
                   required
                   value={readAt}
@@ -497,15 +502,14 @@ export function OperatingHourListPage() {
                 <button
                   type="submit"
                   className="btn btn-primary"
-                  disabled={submitting}
+                  disabled={submitting || !selectedEquipment}
                 >
                   {submitting ? 'Submitting to Backend...' : 'Submit Reading'}
                 </button>
               </div>
             </form>
-          </div>
-        </div>
-      )}
+        </DialogContent>
+      </Dialog>
 
       {/* Reject Reading Modal */}
       {rejectingReadingId && (

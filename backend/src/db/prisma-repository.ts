@@ -9,7 +9,7 @@ import { PERMISSION_KEYS, effectivePermissions } from '../auth/policy.js';
 import { ApiError, conflict, notFound, forbidden } from '../http/errors.js';
 import { calculateMaintenanceSummary } from '../readings/maintenance.js';
 import { enqueueMaintenanceAlert } from '../notifications/outbox.js';
-import { resolveMaintenanceSchedule, resolveMaintenanceSchedules } from '../maintenance/schedule.js';
+import { businessDate, resolveMaintenanceSchedule, resolveMaintenanceSchedules } from '../maintenance/schedule.js';
 
 const projectFields = { id: true, code: true, name: true, description: true, location: true, startDate: true, expectedEndDate: true, status: true, remarks: true, createdAt: true, updatedAt: true, users: { select: { userId: true, user: { select: { role: true } } } } } as const;
 function userRow(user: any): SessionUser {
@@ -61,6 +61,14 @@ function isSerializationConflict(error: unknown): boolean {
 }
 
 const equipmentSortFields = new Set(['equipmentCode', 'name', 'currentStatus', 'createdAt', 'updatedAt']);
+const currentReservation = (date: Date): Prisma.AllocationWhereInput => ({
+  status: { in: ['APPROVED', 'SCHEDULED', 'DISPATCHED', 'DEPLOYED', 'RELEASE_REQUESTED'] },
+  OR: [{ expectedReleaseDate: null }, { expectedReleaseDate: { gte: date } }],
+});
+const currentSafetyHold: Prisma.WorkOrderWhereInput = {
+  safetyHold: true,
+  status: { in: ['OPEN', 'SCHEDULED', 'IN_PROGRESS', 'AWAITING_PARTS', 'AWAITING_VERIFICATION'] },
+};
 
 function equipmentScopeWhere(actor: { role: HumanRole; projectIds: string[]; siteIds: string[] }): Prisma.EquipmentWhereInput {
   if (actor.role === 'ADMINISTRATOR' || actor.role === 'PROJECT_DIRECTOR') return {};
@@ -69,6 +77,23 @@ function equipmentScopeWhere(actor: { role: HumanRole; projectIds: string[]; sit
     conditions.push({ currentSiteId: { in: actor.siteIds } });
   }
   return { AND: conditions };
+}
+
+function readingScopeWhere(actor: { role: HumanRole; projectIds: string[]; siteIds: string[] }): Prisma.HourReadingWhereInput {
+  if (actor.role === 'ADMINISTRATOR' || actor.role === 'PROJECT_DIRECTOR') return {};
+  return {
+    projectId: { in: actor.projectIds },
+    ...(actor.siteIds.length || actor.role === 'SITE_SUPERVISOR' ? { siteId: { in: actor.siteIds } } : {}),
+  };
+}
+
+function retiredReadingEquipmentWhere(actor: { role: HumanRole; projectIds: string[]; siteIds: string[] }): Prisma.EquipmentWhereInput {
+  return {
+    currentStatus: 'DECOMMISSIONED',
+    ...(actor.role === 'ADMINISTRATOR' || actor.role === 'PROJECT_DIRECTOR' ? {} : {
+      OR: [equipmentScopeWhere(actor), { readings: { some: readingScopeWhere(actor) } }],
+    }),
+  };
 }
 
 function toJsonInput(value: unknown): Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput {
@@ -177,12 +202,13 @@ export class PrismaAstrakRepository implements AstrakRepository {
     const row = await this.db.project.findUnique({ where: { id: projectId }, select: projectFields });
     return row ? toProject(row) : null;
   }
-  async listSites(actor: { role: HumanRole; projectIds: string[]; siteIds: string[] }, projectId: string | undefined, page: number, pageSize: number, status?: string, sort = 'name', order: 'asc' | 'desc' = 'desc') {
+  async listSites(actor: { role: HumanRole; projectIds: string[]; siteIds: string[] }, projectId: string | undefined, page: number, pageSize: number, status?: string, sort = 'name', order: 'asc' | 'desc' = 'desc', q?: string) {
     const where: Prisma.SiteWhereInput = {};
     if (projectId) where.projectId = projectId;
     if (status) where.status = status as any;
+    if (q) where.OR = [{ code: { contains: q, mode: 'insensitive' } }, { name: { contains: q, mode: 'insensitive' } }];
     if (actor.role !== 'ADMINISTRATOR' && actor.role !== 'PROJECT_DIRECTOR') {
-      where.projectId = { in: actor.projectIds };
+      where.AND = [{ projectId: { in: actor.projectIds } }];
       if (actor.siteIds.length > 0 || actor.role === 'SITE_SUPERVISOR') where.id = { in: actor.siteIds };
     }
     const [rows, total] = await this.db.$transaction([
@@ -200,19 +226,46 @@ export class PrismaAstrakRepository implements AstrakRepository {
 
   async listEquipment(actor: { role: HumanRole; projectIds: string[]; siteIds: string[] }, page: number, pageSize: number, filters: EquipmentListFilters = {}, sort = 'equipmentCode', order: 'asc' | 'desc' = 'asc') {
     assertEquipmentSort(sort);
-    const AND: Prisma.EquipmentWhereInput[] = [equipmentScopeWhere(actor)];
-    if (filters.q) AND.push({ OR: [{ equipmentCode: { contains: filters.q, mode: 'insensitive' } }, { name: { contains: filters.q, mode: 'insensitive' } }] });
+    const AND: Prisma.EquipmentWhereInput[] = [filters.readingHistory ? retiredReadingEquipmentWhere(actor) : equipmentScopeWhere(actor)];
+    if (filters.equipmentId) AND.push({ id: filters.equipmentId });
+    if (filters.q) AND.push({ OR: [{ equipmentCode: { contains: filters.q, mode: 'insensitive' } }, { name: { contains: filters.q, mode: 'insensitive' } }, { model: { contains: filters.q, mode: 'insensitive' } }] });
     if (filters.status) AND.push({ currentStatus: filters.status });
+    if (filters.excludeDecommissioned) AND.push({ currentStatus: { not: 'DECOMMISSIONED' } });
     if (filters.type) AND.push({ type: { contains: filters.type, mode: 'insensitive' } });
     if (filters.ownershipType) AND.push({ ownershipType: filters.ownershipType });
     if (filters.categoryId) AND.push({ categoryId: filters.categoryId });
     if (filters.projectId) AND.push({ currentProjectId: filters.projectId });
     if (filters.siteId) AND.push({ currentSiteId: filters.siteId });
+    if (filters.availableToday) {
+      const date = new Date(`${businessDate()}T00:00:00.000Z`);
+      const reservations = await this.db.allocation.findMany({
+        where: { ...currentReservation(date), plannedDeploymentDate: { lte: date } },
+        select: { equipmentId: true },
+        distinct: ['equipmentId'],
+      });
+      AND.push({
+        currentStatus: 'AVAILABLE',
+        id: { notIn: reservations.map(row => row.equipmentId) },
+        workOrders: { none: currentSafetyHold },
+      });
+    }
+    if (filters.deployedToday) {
+      const date = new Date(`${businessDate()}T00:00:00.000Z`);
+      const reservations = await this.db.allocation.findMany({
+        where: { AND: [currentReservation(date), { plannedDeploymentDate: { lte: date }, status: { in: ['DEPLOYED', 'RELEASE_REQUESTED'] } }] },
+        select: { equipmentId: true }, distinct: ['equipmentId'],
+      });
+      AND.push({
+        currentStatus: { notIn: ['UNDER_INSPECTION', 'UNDER_REPAIR', 'UNDER_PREVENTIVE_MAINTENANCE'] },
+        OR: [{ currentStatus: 'IN_USE' }, { id: { in: reservations.map(row => row.equipmentId) } }],
+        workOrders: { none: currentSafetyHold },
+      });
+    }
     // Note: availableFrom/availableThrough date filtering for availability requires complex
     // join logic and is handled by the dedicated availability endpoint
     const where: Prisma.EquipmentWhereInput = { AND };
     const [rows, total] = await this.db.$transaction([
-      this.db.equipment.findMany({ where, orderBy: { [sort]: order } as Prisma.EquipmentOrderByWithRelationInput, skip: (page - 1) * pageSize, take: pageSize }),
+      this.db.equipment.findMany({ where, orderBy: [{ [sort]: order } as Prisma.EquipmentOrderByWithRelationInput, { id: 'asc' }], skip: (page - 1) * pageSize, take: pageSize }),
       this.db.equipment.count({ where }),
     ]);
     const schedules = await resolveMaintenanceSchedules(this.db, rows);
@@ -487,18 +540,24 @@ export class PrismaAstrakRepository implements AstrakRepository {
     }
   }
 
-  async listReadings(equipmentId: string, actor: { role: HumanRole; projectIds: string[]; siteIds: string[] }, page: number, pageSize: number, filters: { status?: string; from?: Date; to?: Date } = {}, sort = 'readAt', order: 'asc' | 'desc' = 'desc') {
-    const equipment = await this.findEquipmentInScope(equipmentId, actor);
-    if (!equipment) throw new ApiError(404, 'NOT_FOUND', 'The requested resource was not found.');
-    const where: Prisma.HourReadingWhereInput = { equipmentId };
+  async listReadings(equipmentId: string, actor: { role: HumanRole; projectIds: string[]; siteIds: string[] }, page: number, pageSize: number, filters: { status?: string; from?: Date; to?: Date; view?: 'correction-candidates' | 'corrections' } = {}, sort = 'readAt', order: 'asc' | 'desc' = 'desc') {
+    const equipment = await this.db.equipment.findFirst({
+      where: {
+        id: equipmentId,
+        ...(actor.role === 'ADMINISTRATOR' || actor.role === 'PROJECT_DIRECTOR' ? {} : {
+          OR: [equipmentScopeWhere(actor), retiredReadingEquipmentWhere(actor)],
+        }),
+      },
+      select: { id: true },
+    });
+    if (!equipment) throw notFound();
+    const where: Prisma.HourReadingWhereInput = { equipmentId, ...readingScopeWhere(actor) };
     if (filters.status) where.status = filters.status as any;
+    if (filters.view === 'correction-candidates') where.AND = [{ status: { in: ['SUBMITTED', 'VERIFIED'] } }];
+    if (filters.view === 'corrections') where.supersedesReadingId = { not: null };
     if (filters.from || filters.to) where.readAt = { ...(filters.from ? { gte: filters.from } : {}), ...(filters.to ? { lte: filters.to } : {}) };
-    if (actor.role !== 'ADMINISTRATOR' && actor.role !== 'PROJECT_DIRECTOR') {
-      where.projectId = { in: actor.projectIds };
-      if (actor.siteIds.length > 0 || actor.role === 'SITE_SUPERVISOR') where.siteId = { in: actor.siteIds };
-    }
     const [rows, total] = await this.db.$transaction([
-      this.db.hourReading.findMany({ where, orderBy: { [sort]: order } as Prisma.HourReadingOrderByWithRelationInput, skip: (page - 1) * pageSize, take: pageSize }),
+      this.db.hourReading.findMany({ where, orderBy: [{ [sort]: order }, { id: order }] as Prisma.HourReadingOrderByWithRelationInput[], skip: (page - 1) * pageSize, take: pageSize }),
       this.db.hourReading.count({ where }),
     ]);
     return { rows: rows.map(toReading), total };
@@ -512,6 +571,7 @@ export class PrismaAstrakRepository implements AstrakRepository {
         if(input.siteId&&(!input.projectId||!await tx.site.findFirst({where:{id:input.siteId,projectId:input.projectId}})))throw notFound();
         const equipment = await tx.equipment.findFirst({ where: { AND: [{id: input.equipmentId},equipmentScopeWhere(currentActor)] } });
         if (!equipment) throw new ApiError(404, 'NOT_FOUND', 'The requested resource was not found.');
+        if (equipment.currentStatus === 'DECOMMISSIONED') throw conflict('EQUIPMENT_DECOMMISSIONED', 'New readings require active equipment.');
         const latest = await tx.hourReading.findFirst({ where: { equipmentId: input.equipmentId, status: 'VERIFIED' }, orderBy: { readAt: 'desc' } });
         if (equipment.latestVerifiedHours !== null && new Prisma.Decimal(input.submittedHours).lessThan(equipment.latestVerifiedHours)) throw new ApiError(422, 'INVALID_READING', 'Submitted hours cannot be below the latest verified reading.');
         if (latest && input.readAt < latest.readAt) throw new ApiError(422, 'INVALID_READING', 'Reading timestamp cannot precede the latest verified reading.');
@@ -600,7 +660,9 @@ export class PrismaAstrakRepository implements AstrakRepository {
           if (original.projectId && !actor.projectIds.includes(original.projectId)) throw new ApiError(404, 'NOT_FOUND', 'The requested reading was not found.');
           if ((actor.siteIds.length > 0 || actor.role === 'SITE_SUPERVISOR') && original.siteId && !actor.siteIds.includes(original.siteId)) throw new ApiError(404, 'NOT_FOUND', 'The requested reading was not found.');
         }
-        if (original.status === 'SUPERSEDED' || original.status === 'REJECTED') {
+        const equipment = await tx.equipment.findUniqueOrThrow({ where: { id: original.equipmentId }, select: { currentStatus: true } });
+        if (equipment.currentStatus === 'DECOMMISSIONED') throw conflict('EQUIPMENT_DECOMMISSIONED', 'Corrections require active equipment.');
+        if (!['SUBMITTED', 'VERIFIED'].includes(original.status)) {
           throw new ApiError(409, 'INVALID_TRANSITION', 'Only submitted or verified readings can be corrected.');
         }
         const effectiveReadAt = input.readAt ?? original.readAt;
@@ -677,6 +739,15 @@ export class PrismaAstrakRepository implements AstrakRepository {
         const equipment = await tx.equipment.findFirst({ where: { AND: [equipmentScopeWhere(actor), { id: equipmentId }] } });
         if (!equipment) throw new ApiError(404, 'NOT_FOUND', 'The requested equipment was not found.');
 
+        if (equipment.currentStatus === 'DECOMMISSIONED') throw conflict('EQUIPMENT_DECOMMISSIONED', 'Meter events require active equipment.');
+        const evidenceIds = [...new Set(input.evidenceAttachmentIds ?? [])];
+        if (evidenceIds.length) {
+          if (!actor.permissions.includes('attachments.read')) throw forbidden();
+          const available = await tx.attachment.count({ where: {
+            id: { in: evidenceIds }, ownerType: 'EQUIPMENT', ownerId: equipmentId, deletedAt: null, scanStatus: 'CLEAN',
+          } });
+          if (available !== evidenceIds.length) throw notFound();
+        }
         const created = await tx.meterEvent.create({
           data: {
             equipmentId,
@@ -685,7 +756,7 @@ export class PrismaAstrakRepository implements AstrakRepository {
             oldMeterValue: new Prisma.Decimal(input.oldMeterValue),
             newMeterValue: new Prisma.Decimal(input.newMeterValue),
             reason: input.reason,
-            evidenceAttachmentIds: input.evidenceAttachmentIds ?? [],
+            evidenceAttachmentIds: evidenceIds,
             recordedById: actor.id,
           },
         });
@@ -719,19 +790,39 @@ export class PrismaAstrakRepository implements AstrakRepository {
   }
 
   async getDashboard(actor: Actor): Promise<any> {
-    const rows = await this.db.equipment.findMany({ where: equipmentScopeWhere(actor) });
-    const totalEquipment = rows.length;
-    const todayText = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+    const scope = equipmentScopeWhere(actor);
+    const todayText = businessDate();
     const today = new Date(`${todayText}T00:00:00.000Z`);
-    const [reservations, holds, pendingAllocations] = await Promise.all([
-      this.db.allocation.findMany({ where: { equipmentId: { in: rows.map(r => r.id) }, status: { in: ['APPROVED','SCHEDULED','DISPATCHED','DEPLOYED','RELEASE_REQUESTED'] }, OR: [{ expectedReleaseDate: null }, { expectedReleaseDate: { gte: today } }] } }),
-      this.db.workOrder.findMany({ where: { equipmentId: { in: rows.map(r => r.id) }, safetyHold: true, status: { in: ['OPEN','SCHEDULED','IN_PROGRESS','AWAITING_PARTS','AWAITING_VERIFICATION'] } }, select: { equipmentId: true } }),
+    const [rows, pendingAllocations] = await Promise.all([
+      this.db.equipment.findMany({
+        where: scope,
+        select: {
+          id: true, equipmentCode: true, name: true, currentStatus: true, currentProjectId: true,
+          currentSiteId: true, latestVerifiedHours: true, lastMaintenanceHours: true, maintenanceIntervalHours: true,
+        },
+      }),
       this.db.allocation.count({ where: { status: { in: ['SUBMITTED','UNDER_REVIEW'] }, ...(actor.role === 'ADMINISTRATOR' ? {} : { projectId: { in: actor.projectIds }, ...(actor.role==='SITE_SUPERVISOR'?{siteId:{in:actor.siteIds}}:actor.siteIds.length ? { OR: [{ siteId: null }, { siteId: { in: actor.siteIds } }] } : {}) }) } }),
     ]);
+    const equipmentId = { in: rows.map((row) => row.id) };
+    const [reservations, holds, schedules] = await Promise.all([
+      this.db.allocation.findMany({
+        where: { ...currentReservation(today), equipmentId },
+        select: { equipmentId: true, status: true, plannedDeploymentDate: true },
+      }),
+      this.db.workOrder.findMany({ where: { ...currentSafetyHold, equipmentId }, select: { equipmentId: true }, distinct: ['equipmentId'] }),
+      resolveMaintenanceSchedules(this.db, rows, todayText),
+    ]);
+    const totalEquipment = rows.length;
     const heldIds = new Set(holds.map(h => h.equipmentId));
+    const reservationsByAsset = new Map<string, typeof reservations>();
+    for (const reservation of reservations) {
+      const existing = reservationsByAsset.get(reservation.equipmentId);
+      if (existing) existing.push(reservation);
+      else reservationsByAsset.set(reservation.equipmentId, [reservation]);
+    }
     const fleet = { available: 0, allocated: 0, deployed: 0, maintenance: 0, unavailable: 0, futureReserved: 0 };
     for (const row of rows) {
-      const relevant = reservations.filter(r => r.equipmentId === row.id);
+      const relevant = reservationsByAsset.get(row.id) ?? [];
       const active = relevant.filter(r => r.plannedDeploymentDate <= today);
       if (relevant.some(r => r.plannedDeploymentDate > today)) fleet.futureReserved++;
       if (heldIds.has(row.id) || ['UNDER_INSPECTION','UNDER_REPAIR','UNDER_PREVENTIVE_MAINTENANCE'].includes(row.currentStatus)) fleet.maintenance++;
@@ -746,7 +837,6 @@ export class PrismaAstrakRepository implements AstrakRepository {
     let upcomingCount = 0;
     const actionableAlerts: any[] = [];
 
-    const schedules = await resolveMaintenanceSchedules(this.db, rows);
     for (const row of rows) {
       const status = row.currentStatus;
       statusBreakdown[status] = (statusBreakdown[status] || 0) + 1;
@@ -806,6 +896,8 @@ export class PrismaAstrakRepository implements AstrakRepository {
       { id: 'deployed-active', title: 'Currently Deployed', value: deployedCount, subtext: 'In use across active sites', trend: totalEquipment > 0 ? `${Math.round((deployedCount / totalEquipment) * 100)}% fleet deployed` : '0%' },
       { id: 'available-pool', title: 'Available Now', value: availableCount, subtext: 'No current reservation or safety hold', trend: `${availableCount} unit ready` },
       { id: 'pm-alerts', title: '250h Preventive Maintenance', value: totalPmAlerts, subtext: `${overdueCount} overdue, ${dueCount} due, ${upcomingCount} upcoming`, trend: totalPmAlerts > 0 ? 'Immediate action required' : 'All clear' },
+      { id: 'idle-fleet', title: 'Assets Marked Idle', value: statusBreakdown.IDLE ?? 0, subtext: 'Current fleet status' },
+      ...(actor.permissions.includes('allocations.read') ? [{ id: 'pending-allocations', title: 'Pending Allocations', value: pendingAllocations, subtext: 'Submitted or under review' }] : []),
     ];
 
     const result: any = {
@@ -828,6 +920,10 @@ export class PrismaAstrakRepository implements AstrakRepository {
           where: { AND: [equipmentScopeWhere(actor), { id: equipmentId }] },
         });
         if (!equipment) throw notFound();
+
+        if (equipment.updatedAt.getTime() !== input.expectedVersion) {
+          throw new ApiError(409, 'STALE_VERSION', 'Equipment changed. Reload it before updating the status.');
+        }
 
         if (equipment.currentStatus !== input.toStatus && !this.isValidStatusTransition(equipment.currentStatus, input.toStatus)) {
           throw new ApiError(409, 'INVALID_TRANSITION', `Cannot transition from ${equipment.currentStatus} to ${input.toStatus}.`);
@@ -866,12 +962,12 @@ export class PrismaAstrakRepository implements AstrakRepository {
           throw new ApiError(409, 'LIFECYCLE_REQUIRED', 'Equipment is in an active allocation lifecycle. Use allocation endpoints.');
         }
 
-        const updated = await tx.equipment.update({
-          where: { id: equipmentId },
-          data: {
-            currentStatus: input.toStatus,
-          },
+        const changed = await tx.equipment.updateMany({
+          where: { id: equipmentId, updatedAt: equipment.updatedAt },
+          data: { currentStatus: input.toStatus, updatedAt: new Date(Math.max(Date.now(), input.expectedVersion + 1)) },
         });
+        if (changed.count !== 1) throw new ApiError(409, 'STALE_VERSION', 'Equipment changed. Reload it before updating the status.');
+        const updated = await tx.equipment.findUniqueOrThrow({ where: { id: equipmentId } });
 
         await tx.auditEvent.create({
           data: {

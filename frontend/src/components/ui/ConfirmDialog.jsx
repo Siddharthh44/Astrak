@@ -1,56 +1,39 @@
-import React, { useEffect } from 'react';
+import React, { useRef } from 'react';
 import { X } from 'lucide-react';
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogTitle } from '@/components/shadcn/alert-dialog';
 
 export function ConfirmDialog({
-  open,
-  onClose,
-  onConfirm,
-  title,
-  description,
-  confirmLabel = 'Confirm',
-  cancelLabel = 'Cancel',
-  tone = 'primary',
-  loading = false,
-  children,
+  open, onClose, onConfirm, title, description, confirmLabel = 'Confirm',
+  cancelLabel = 'Cancel', tone = 'primary', loading = false, children,
 }) {
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e) => {
-      if (e.key === 'Escape' && !loading) onClose?.();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, loading, onClose]);
-
-  if (!open) return null;
+  const returnFocus = useRef(null);
 
   return (
-    <div className="modal-backdrop" onClick={() => !loading && onClose?.()} role="dialog" aria-modal="true" aria-label={title}>
-      <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+    <AlertDialog open={Boolean(open)} onOpenChange={(next) => { if (!next && !loading) onClose?.(); }}>
+      <AlertDialogContent className="modal-card overflow-hidden gap-0 p-0"
+        {...(!description && { 'aria-describedby': undefined })}
+        onOpenAutoFocus={() => { returnFocus.current = document.activeElement; }}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          if (returnFocus.current?.isConnected) returnFocus.current.focus();
+        }}>
         <div className="modal-header">
-          <h3 className="modal-title">{title}</h3>
+          <AlertDialogTitle className="modal-title">{title}</AlertDialogTitle>
           <button type="button" className="btn-icon" onClick={onClose} disabled={loading} aria-label="Close dialog">
             <X size={16} />
           </button>
         </div>
         <div className="modal-body">
-          {description && <p className="modal-desc">{description}</p>}
+          {description && <AlertDialogDescription className="modal-desc">{description}</AlertDialogDescription>}
           {children}
         </div>
         <div className="modal-footer">
-          <button type="button" className="btn btn-secondary" onClick={onClose} disabled={loading}>
-            {cancelLabel}
-          </button>
-          <button
-            type="button"
-            className={`btn ${tone === 'danger' ? 'btn-danger' : 'btn-primary'}`}
-            onClick={onConfirm}
-            disabled={loading}
-          >
+          <AlertDialogCancel className="btn btn-secondary" disabled={loading}>{cancelLabel}</AlertDialogCancel>
+          <button type="button" className={`btn ${tone === 'danger' ? 'btn-danger' : 'btn-primary'}`} onClick={onConfirm} disabled={loading}>
             {loading ? 'Processing…' : confirmLabel}
           </button>
         </div>
-      </div>
-    </div>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }

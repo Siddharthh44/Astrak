@@ -1,0 +1,24 @@
+FROM node:22-bookworm-slim
+
+ENV NODE_ENV=production \
+    ASTRAK_CLAMSCAN=/usr/bin/clamscan \
+    ASTRAK_CLAM_DATABASE_DIR=/var/lib/clamav
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends clamav clamav-freshclam procps tini ca-certificates \
+ && rm -rf /var/lib/apt/lists/* \
+ && useradd --system --create-home --home-dir /home/astrak-scanner --shell /usr/sbin/nologin astrak-scanner \
+ && install -d -o astrak-scanner -g astrak-scanner /var/lib/clamav /app
+
+WORKDIR /app
+COPY --chown=astrak-scanner:astrak-scanner package.json package-lock.json ./
+RUN npm ci --include=dev
+COPY --chown=astrak-scanner:astrak-scanner prisma ./prisma
+COPY --chown=astrak-scanner:astrak-scanner src ./src
+COPY --chown=astrak-scanner:astrak-scanner scripts ./scripts
+RUN npx prisma generate
+
+USER astrak-scanner
+HEALTHCHECK --interval=60s --timeout=5s --start-period=10m --retries=3 CMD pgrep -f '[r]un-attachment-scanner.ts' >/dev/null && clamscan --database=/var/lib/clamav --version >/dev/null || exit 1
+ENTRYPOINT ["/usr/bin/tini", "--"]
+CMD ["sh", "scripts/attachment-scanner-entrypoint.sh"]

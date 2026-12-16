@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { NavLink } from 'react-router-dom';
 import { useAuth } from '../../auth/useAuth';
 import { PERMISSIONS } from '../../auth/permissions';
-import logoImg from '../../assets/logo.png';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/shadcn/collapsible';
 import {
   LayoutDashboard,
   Truck,
@@ -13,7 +13,6 @@ import {
   Clock,
   Wrench,
   AlertTriangle,
-  ClipboardList,
   Bell,
   FileText,
   BarChart3,
@@ -56,8 +55,7 @@ export function Sidebar({ collapsed, onToggleCollapse, isMobileOpen, onCloseMobi
     {
       title: 'Operations',
       items: [
-        { label: 'Requirements', path: '/requirements', icon: ClipboardList, permission: PERMISSIONS.REQUIREMENTS_READ },
-        { label: 'Allocations', path: '/allocations', icon: CalendarCheck, permission: PERMISSIONS.ALLOCATIONS_READ },
+        { label: 'Requirements & Allocations', path: '/allocations', icon: CalendarCheck, anyPermission: [PERMISSIONS.REQUIREMENTS_READ, PERMISSIONS.ALLOCATIONS_READ] },
         { label: 'Movement Logs', path: '/movements', icon: ArrowLeftRight, permission: PERMISSIONS.MOVEMENTS_READ },
         { label: 'Operating Hours', path: '/operating-hours', icon: Clock, permission: PERMISSIONS.READINGS_READ },
       ],
@@ -88,27 +86,29 @@ export function Sidebar({ collapsed, onToggleCollapse, isMobileOpen, onCloseMobi
   ];
 
   return (
-    <aside className={`app-sidebar ${collapsed ? 'collapsed' : ''} ${isMobileOpen ? 'mobile-open' : ''}`}>
-      <div className="sidebar-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+    <aside className={`app-sidebar ${collapsed ? 'collapsed' : ''} ${isMobileOpen ? 'mobile-open' : 'sidebar-desktop'}`}>
+      <div className="sidebar-header">
         <NavLink to="/dashboard" className="sidebar-brand" onClick={onCloseMobile}>
-          <img src={logoImg} alt="Astrak" className="brand-logo" />
-          {!collapsed && <span>Astrak</span>}
+          <img src="/favicon.svg" alt="Astrak" className="brand-logo" />
         </NavLink>
-        {onToggleCollapse && (
+      </div>
+      {onToggleCollapse && (
+        <div className="sidebar-controls">
           <button
             type="button"
             className="btn-icon"
             onClick={onToggleCollapse}
             title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            style={{ width: '28px', height: '28px' }}
+            aria-expanded={!collapsed}
+            aria-controls="desktop-sidebar-navigation"
           >
             {collapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
           </button>
-        )}
-      </div>
+        </div>
+      )}
 
-      <nav className="sidebar-nav">
+      <nav id={onToggleCollapse ? 'desktop-sidebar-navigation' : undefined} className="sidebar-nav" aria-label="Main navigation">
         {navSections.map((section) => {
           const visibleItems = section.items.filter((item) => {
             if (item.permission && !hasPermission(item.permission)) return false;
@@ -120,11 +120,10 @@ export function Sidebar({ collapsed, onToggleCollapse, isMobileOpen, onCloseMobi
           const isOpen = openGroups[section.title] !== false;
 
           return (
-            <div key={section.title} style={{ marginBottom: '0.65rem' }}>
+            <Collapsible key={section.title} open={collapsed || isOpen} onOpenChange={() => toggleGroup(section.title)} style={{ marginBottom: '0.65rem' }}>
               {!collapsed && (
-                <button
+                <CollapsibleTrigger
                   type="button"
-                  onClick={() => toggleGroup(section.title)}
                   className="sidebar-section-title"
                   style={{
                     width: '100%',
@@ -139,10 +138,10 @@ export function Sidebar({ collapsed, onToggleCollapse, isMobileOpen, onCloseMobi
                 >
                   <span>{section.title}</span>
                   {isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-                </button>
+                </CollapsibleTrigger>
               )}
-              {(collapsed || isOpen) &&
-                visibleItems.map((item) => {
+              <CollapsibleContent>
+                {visibleItems.map((item) => {
                   const IconComponent = item.icon;
                   return (
                     <NavLink
@@ -151,18 +150,20 @@ export function Sidebar({ collapsed, onToggleCollapse, isMobileOpen, onCloseMobi
                       className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
                       onClick={onCloseMobile}
                       title={collapsed ? item.label : undefined}
+                      aria-label={collapsed ? item.label : undefined}
                     >
                       <IconComponent className="nav-item-icon" />
                       {!collapsed && <span>{item.label}</span>}
                     </NavLink>
                   );
                 })}
-            </div>
+              </CollapsibleContent>
+            </Collapsible>
           );
         })}
 
         <div style={{ marginTop: 'auto', paddingTop: '1rem', borderTop: '1px solid var(--color-border)' }}>
-          <NavLink to="/profile" className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`} onClick={onCloseMobile}>
+          <NavLink to="/profile" className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`} onClick={onCloseMobile} aria-label={collapsed ? 'My Profile' : undefined}>
             <User className="nav-item-icon" />
             {!collapsed && <span>My Profile</span>}
           </NavLink>

@@ -4,6 +4,7 @@ import { apiClient } from '../../api/client';
 import { ROLE_LABELS } from '../../utils/constants';
 import { useAuth } from '../../auth/useAuth';
 import { AccessTools } from './AccessTools';
+import { ScopeFields } from './ScopeFields';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { DataTable } from '../../components/ui/DataTable';
 import { StatusBadge } from '../../components/ui/StatusBadge';
@@ -30,9 +31,9 @@ export function LiveUsersPage() {
   const save = useMutation({
     mutationFn: async () => {
       const original = rows.find((u) => u.id === edit.id);
-      const split = (s) => s.split(',').map((x) => x.trim()).filter(Boolean);
-      const projects = split(edit.projectIds);
-      const sites = split(edit.siteIds);
+      if (!original) throw new Error('This user changed. Reopen their record before saving.');
+      const projects = edit.projectIds;
+      const sites = edit.siteIds;
       const changes = {};
       if (edit.fullName !== original.fullName) changes.fullName = edit.fullName;
       if (JSON.stringify([...projects].sort()) !== JSON.stringify([...original.projectIds].sort())) changes.projectIds = projects;
@@ -44,7 +45,6 @@ export function LiveUsersPage() {
     onSuccess: () => {
       setMessage('User updated.');
       setEdit(null);
-      qc.invalidateQueries({ queryKey: ['admin', 'users'] });
     },
     onError: (e) => {
       setMessage(e.response?.data?.error?.message || 'Update failed. Some changes may already have been saved.');
@@ -72,7 +72,7 @@ export function LiveUsersPage() {
           className="btn btn-secondary btn-sm"
           onClick={() => {
             setMessage('');
-            setEdit({ ...u, projectIds: u.projectIds.join(', '), siteIds: u.siteIds.join(', '), reason: '' });
+            setEdit({ ...u, reason: '' });
           }}
         >
           Edit
@@ -137,14 +137,7 @@ export function LiveUsersPage() {
               Full Name *
               <input required value={edit.fullName} onChange={(e) => setEdit({ ...edit, fullName: e.target.value })} />
             </label>
-            <label className="filter-field">
-              Project IDs (comma separated)
-              <input value={edit.projectIds} onChange={(e) => setEdit({ ...edit, projectIds: e.target.value })} />
-            </label>
-            <label className="filter-field">
-              Site IDs (comma separated)
-              <input value={edit.siteIds} onChange={(e) => setEdit({ ...edit, siteIds: e.target.value })} />
-            </label>
+            <ScopeFields value={edit} update={setEdit} disabled={save.isPending} />
             <label className="filter-field">
               Role
               <select disabled={edit.id === user.id} value={edit.role} onChange={(e) => setEdit({ ...edit, role: e.target.value })}>
@@ -188,7 +181,7 @@ export function LiveUsersPage() {
 
       {user?.role === 'ADMINISTRATOR' && (
         <div style={{ marginTop: '1.5rem' }}>
-          <AccessTools />
+          <AccessTools users={rows} />
         </div>
       )}
     </div>

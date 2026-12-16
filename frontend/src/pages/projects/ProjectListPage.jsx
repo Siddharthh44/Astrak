@@ -1,37 +1,24 @@
 import { RegistryManagement } from '../../components/ui/RegistryManagement';
-import React, { useState, useEffect } from 'react';
-import { projectsApi } from '../../api/projects.api';
+import React, { useState } from 'react';
+import { Link } from 'react-router-dom';
+import { useAuth } from '../../auth/useAuth';
+import { useScopedOptions } from '../../api/scoped-options';
 import { Briefcase, Calendar, MapPin, RefreshCw } from 'lucide-react';
 import { ApiErrorState } from '../../components/ui/ApiErrorState';
-import { readPageResponse } from '../../api/response.js';
 
 export function ProjectListPage() {
-  const [projects, setProjects] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-
-  const fetchProjects = () => {
-    setLoading(true);
-    setError(null);
-    projectsApi
-      .getProjects()
-      .then((res) => {
-        setProjects(readPageResponse(res).items);
-        setLoading(false);
-      })
-      .catch((err) => {
-        setError(err);
-        setLoading(false);
-      });
-  };
-
-  useEffect(() => {
-    fetchProjects();
-  }, []);
+  const { hasPermission } = useAuth();
+  const query = useScopedOptions('scoped-projects');
+  const [search, setSearch] = useState('');
+  const [status, setStatus] = useState('');
+  const needle = search.trim().toLowerCase();
+  const projects = (query.data || []).filter(project => (!status || project.status === status) &&
+    `${project.code} ${project.name}`.toLowerCase().includes(needle));
+  const { isPending: loading, error, refetch: fetchProjects } = query;
 
   return (
     <div>
-      <RegistryManagement kind="project" onSaved={fetchProjects} />
+      <RegistryManagement kind="project" />
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem', flexWrap: 'wrap', gap: '1rem' }}>
         <div>
           <h1 style={{ fontSize: '1.5rem', fontWeight: 700 }}>Projects & Infrastructure Packages</h1>
@@ -44,6 +31,13 @@ export function ProjectListPage() {
           <span>Refresh</span>
         </button>
       </div>
+      <div className="filter-bar">
+        <label>Search projects <input value={search} onChange={e => setSearch(e.target.value)} /></label>
+        <label>Status <select value={status} onChange={e => setStatus(e.target.value)}>
+          <option value="">All statuses</option>
+          {['PLANNED', 'ACTIVE', 'ON_HOLD', 'COMPLETED', 'CANCELLED'].map(value => <option key={value}>{value}</option>)}
+        </select></label>
+      </div>
 
       {error ? <ApiErrorState error={error} onRetry={fetchProjects} title="Projects unavailable" /> : null}
 
@@ -54,9 +48,9 @@ export function ProjectListPage() {
       ) : !error && projects.length === 0 ? (
         <div className="card" style={{ padding: '3rem', textAlign: 'center', color: 'var(--color-text-muted)' }}>
           <Briefcase size={36} style={{ margin: '0 auto 1rem', opacity: 0.5 }} />
-          <h3>No Projects in Scope</h3>
+          <h3>No matching projects</h3>
           <p style={{ fontSize: '0.875rem', marginTop: '0.5rem' }}>
-            There are no projects assigned to your current user scope.
+            Review the current search and status filters.
           </p>
         </div>
       ) : !error ? (
@@ -69,6 +63,14 @@ export function ProjectListPage() {
                   <h2 style={{ fontSize: '1.125rem', fontWeight: 600, marginTop: '0.125rem' }}>{p.name}</h2>
                 </div>
                 <span className={`status-badge ${p.status}`}>{p.status}</span>
+              </div>
+              <p>{p.managerIds?.length || 0} assigned project managers</p>
+              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                {hasPermission('sites.read') && <Link to={`/sites?projectId=${p.id}`}>Sites</Link>}
+                {hasPermission('equipment.read') && <Link to={`/equipment?projectId=${p.id}`}>Equipment</Link>}
+                {hasPermission('requirements.read') && <Link to={`/requirements?projectId=${p.id}`}>Requirements</Link>}
+                {hasPermission('allocations.read') && <Link to={`/allocations?projectId=${p.id}`}>Allocations</Link>}
+                {hasPermission('reports.read') && <Link to={`/analytics?projectId=${p.id}`}>Utilization</Link>}
               </div>
               <p style={{ fontSize: '0.8125rem', color: 'var(--color-text-secondary)', marginBottom: '1rem' }}>
                 {p.description || 'No description provided.'}

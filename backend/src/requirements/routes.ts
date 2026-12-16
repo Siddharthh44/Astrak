@@ -66,5 +66,36 @@ export function createRequirementRouter(repository:AstrakRepository,db:PrismaCli
  });
  r.post('/requirements/:requirementId/submit',auth,requirePermission('requirements.submit'),requireCsrf,validate('params',params),validate('body',version),async(req,res)=>{const id=res.locals.validated.params.requirementId,{expectedVersion}=res.locals.validated.body as z.infer<typeof version>,actor=req.actor!;const row=await db.$transaction(async tx=>{await authorizeMutation(tx,actor,'requirements.submit');const old=await scopedRequirement(tx,id,actor);if(old.requestedById!==actor.id)throw forbidden();const changed=await tx.requirement.updateMany({where:{id,status:'DRAFT',version:expectedVersion},data:{status:'SUBMITTED',version:{increment:1}}});if(!changed.count)throw conflict('VERSION_CONFLICT','Requirement changed or is no longer a draft.');const current=await tx.requirement.findUniqueOrThrow({where:{id}});await tx.auditEvent.create({data:{actorId:actor.id,actorType:'USER',action:'requirement.submit',resourceType:'requirement',resourceId:id,before:{status:old.status,version:old.version},after:{status:current.status,version:current.version},outcome:'SUCCESS',requestId:req.requestId}});const recipients=await scopedRecipients(tx,current.projectId,current.siteId,{roles:['PROJECT_DIRECTOR'],permission:'requirements.review',excludeId:actor.id});await enqueueNotifications(tx,{key:`requirement:${id}:submit:${current.version}`,recipients,kind:'REQUIREMENT_SUBMITTED',title:'Requirement submitted',message:'A requirement is awaiting review.',resourceType:'REQUIREMENT',resourceId:id,suggestedAction:'Review requirement'});return current;});res.json({data:dto(row),meta:meta(req.requestId)});});
  r.post('/requirements/:requirementId/review',auth,requireRole('PROJECT_DIRECTOR','ADMINISTRATOR'),requirePermission('requirements.review'),requireCsrf,validate('params',params),validate('body',review),async(req,res)=>{const id=res.locals.validated.params.requirementId,x=res.locals.validated.body as z.infer<typeof review>,actor=req.actor!;const row=await db.$transaction(async tx=>{await authorizeMutation(tx,actor,'requirements.review',['PROJECT_DIRECTOR','ADMINISTRATOR']);const old=await scopedRequirement(tx,id,actor);if(old.requestedById===actor.id)throw forbidden('Requesters cannot review their own requirement.');if(old.status!=='SUBMITTED')throw conflict('INVALID_TRANSITION','Only submitted requirements can be reviewed.');if(old.version!==x.expectedVersion)throw conflict('VERSION_CONFLICT','Requirement changed; refresh and retry.');const allocations=x.allocationIds.length?await tx.allocation.findMany({where:{id:{in:x.allocationIds},requirementId:id,projectId:old.projectId,...(old.siteId?{siteId:old.siteId}:{})}}):[];if(allocations.length!==new Set(x.allocationIds).size)throw badRequest([{field:'allocationIds',code:'INVALID_REFERENCE',message:'Allocations must be linked to this requirement and match its scope.'}]);const status=x.decision==='APPROVE'?'APPROVED':x.decision==='REJECT'?'REJECTED':'PARTIALLY_FULFILLED';const av=await availability(tx,old);const count=av.confirmedAvailability;const changed=await tx.requirement.updateMany({where:{id,status:'SUBMITTED',version:x.expectedVersion},data:{status,availableQuantity:count,shortfallQuantity:count===null?null:Math.max(0,old.quantity-count),version:{increment:1}}});if(!changed.count)throw conflict('VERSION_CONFLICT','Requirement changed; refresh and retry.');const current=await tx.requirement.findUniqueOrThrow({where:{id}});await tx.auditEvent.create({data:{actorId:actor.id,actorType:'USER',action:'requirement.review',resourceType:'requirement',resourceId:id,before:{status:old.status,version:old.version},after:{status:current.status,version:current.version},reason:x.reason,outcome:x.decision,requestId:req.requestId,metadata:{allocationIds:x.allocationIds}}});const recipients=await scopedRecipients(tx,current.projectId,current.siteId,{ids:[current.requestedById],permission:'requirements.read',excludeId:actor.id});await enqueueNotifications(tx,{key:`requirement:${id}:review:${current.version}`,recipients,kind:`REQUIREMENT_${current.status}`,title:'Requirement reviewed',message:'A requirement decision is available.',resourceType:'REQUIREMENT',resourceId:id,suggestedAction:'View requirement'});if((current.shortfallQuantity??0)>0)await enqueueNotifications(tx,{key:`requirement:${id}:shortfall:${current.version}`,recipients,kind:'REQUIREMENT_SHORTFALL',title:'Requirement shortfall',message:'An equipment requirement has an unresolved shortfall.',resourceType:'REQUIREMENT',resourceId:id,suggestedAction:'Review requirement'});return current;});res.json({data:dto(row),meta:meta(req.requestId)});});
+ r.post('/requirements/:requirementId/cancel', auth, requirePermission('requirements.submit'), requireCsrf,
+  validate('params', params), validate('body', version), async (req, res) => {
+   const { requirementId } = res.locals.validated.params;
+   const { expectedVersion } = res.locals.validated.body as z.infer<typeof version>;
+   const actor = req.actor!;
+   const row = await db.$transaction(async tx => {
+    await authorizeMutation(tx, actor, 'requirements.submit');
+    const previous = await scopedRequirement(tx, requirementId, actor);
+    if (previous.requestedById !== actor.id) throw forbidden();
+    if (!['DRAFT', 'SUBMITTED'].includes(previous.status)) throw conflict('INVALID_TRANSITION', 'Only draft and submitted requirements can be cancelled.');
+    const changed = await tx.requirement.updateMany({
+     where: { id: requirementId, status: previous.status, version: expectedVersion },
+     data: { status: 'CANCELLED', version: { increment: 1 } },
+    });
+    if (!changed.count) throw conflict('VERSION_CONFLICT', 'Requirement changed; refresh and retry.');
+    const current = await tx.requirement.findUniqueOrThrow({ where: { id: requirementId } });
+    await tx.auditEvent.create({ data: {
+     actorId: actor.id, actorType: 'USER', action: 'requirement.cancel', resourceType: 'requirement',
+     resourceId: requirementId, before: { status: previous.status, version: previous.version },
+     after: { status: current.status, version: current.version }, outcome: 'SUCCESS', requestId: req.requestId,
+    } });
+    if (previous.status === 'SUBMITTED') {
+     const recipients = await scopedRecipients(tx, current.projectId, current.siteId, { roles: ['PROJECT_DIRECTOR'], permission: 'requirements.review', excludeId: actor.id });
+     await enqueueNotifications(tx, { key: `requirement:${requirementId}:cancel:${current.version}`, recipients, kind: 'REQUIREMENT_CANCELLED',
+      title: 'Requirement cancelled', message: 'The requester withdrew a submitted equipment requirement.',
+      resourceType: 'REQUIREMENT', resourceId: requirementId });
+    }
+    return current;
+   });
+   res.json({ data: dto(row), meta: meta(req.requestId) });
+  });
  return r;
 }

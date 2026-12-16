@@ -2,7 +2,7 @@ import { Router } from 'express';
 import argon2 from 'argon2';
 import { env } from '../config/env.js';
 import type { AstrakRepository, SessionUser } from './repository.js';
-import { randomToken, sha256 } from './crypto.js';
+import { randomToken, sessionCsrfToken, sha256 } from './crypto.js';
 import { effectivePermissions } from './policy.js';
 import { loginSchema } from '../http/schemas.js';
 import { validate } from '../http/validation.js';
@@ -42,7 +42,7 @@ export function createAuthRouter(repository: AstrakRepository) {
     const now = new Date();
     const absoluteExpiresAt = new Date(now.getTime() + env.SESSION_ABSOLUTE_HOURS * 60 * 60_000);
     const sessionId = randomToken();
-    const csrfToken = randomToken();
+    const csrfToken = sessionCsrfToken(sessionId);
     const session = {
       idHash: sha256(sessionId), csrfHash: sha256(csrfToken), userId: user.id,
       createdAt: now, lastSeenAt: now,
@@ -61,11 +61,12 @@ export function createAuthRouter(repository: AstrakRepository) {
     if (!user) throw unauthenticated();
     const session = await repository.findSession(req.sessionIdHash!);
     if (!session) throw unauthenticated();
-    // The API stores only a hash; bootstrap rotates the synchronizer token and returns its raw value once.
-    const nextToken = randomToken();
-    await repository.rotateCsrfToken(req.sessionIdHash!, sha256(nextToken));
+    // Every tab sharing this cookie needs the same synchronizer token. Upgrade old sessions on bootstrap.
+    const csrfToken = sessionCsrfToken(req.cookies[env.SESSION_COOKIE_NAME]);
+    const csrfHash = sha256(csrfToken);
+    if (session.csrfHash !== csrfHash) await repository.rotateCsrfToken(req.sessionIdHash!, csrfHash);
     const expiresAt = new Date(Math.min(Date.now() + env.SESSION_IDLE_MINUTES * 60_000, session.absoluteExpiresAt.getTime()));
-    res.json({ data: { user: userResponse(user), permissions: actor.permissions, scope: { projectIds: actor.projectIds, siteIds: actor.siteIds }, csrfToken: nextToken, expiresAt: expiresAt.toISOString() }, meta: { requestId: req.requestId } });
+    res.json({ data: { user: userResponse(user), permissions: actor.permissions, scope: { projectIds: actor.projectIds, siteIds: actor.siteIds }, csrfToken, expiresAt: expiresAt.toISOString() }, meta: { requestId: req.requestId } });
   });
 
   router.post('/logout', auth, requireCsrf, async (req, res) => {

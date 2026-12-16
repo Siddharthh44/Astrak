@@ -1,19 +1,41 @@
-import React, { useState } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import React, { useRef, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { useQuery, useMutation } from '@tanstack/react-query';
 import { apiClient } from '../../api/client';
+import { useScopedOptions } from '../../api/scoped-options';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/shadcn/table';
+import { StatusBadge } from './StatusBadge';
 import { useAuth } from '../../auth/useAuth';
 
+const owners = {
+  EQUIPMENT: { label: 'Equipment', resource: 'scoped-equipment', permission: 'equipment.read', display: row => `${row.equipmentCode} — ${row.name}` },
+  WORK_ORDER: { label: 'Work order', resource: 'scoped-work-orders', permission: 'maintenance.read', display: row => `${row.reason} (${row.status})` },
+  BREAKDOWN: { label: 'Breakdown', resource: 'scoped-breakdowns', permission: 'repairs.read', display: row => row.description || row.status },
+  MOVEMENT: { label: 'Movement', resource: 'scoped-movements', permission: 'movements.read', display: row => row.reason },
+  REQUIREMENT: { label: 'Requirement', resource: 'scoped-requirements', permission: 'requirements.read', display: row => `${row.equipmentType} — ${row.justification}` },
+};
+
 export function AttachmentPanel() {
+  const [params] = useSearchParams();
+  const equipmentId = params.get('equipmentId') || '';
+  return <AttachmentRegistry key={equipmentId} equipmentId={equipmentId} />;
+}
+
+function AttachmentRegistry({ equipmentId }) {
   const { hasPermission } = useAuth();
-  const qc = useQueryClient();
-  const [type, setType] = useState('EQUIPMENT');
-  const [ownerId, setOwner] = useState('');
+  const ownerTypes = Object.keys(owners).filter(key => hasPermission(owners[key].permission));
+  const [selection, setType] = useState(equipmentId ? 'EQUIPMENT' : '');
+  const type = ownerTypes.includes(selection) ? selection : ownerTypes[0];
+  const [ownerId, setOwner] = useState(equipmentId);
   const [file, setFile] = useState(null);
   const [message, setMessage] = useState('');
+  const fileInput = useRef(null);
+  const canUpload = hasPermission('attachments.upload') && !!type;
+  const options = useScopedOptions(owners[type]?.resource, canUpload);
 
   const list = useQuery({
-    queryKey: ['attachments', 'list'],
-    queryFn: () => apiClient.get('/attachments'),
+    queryKey: ['attachments', 'list', equipmentId],
+    queryFn: () => apiClient.get('/attachments', { params: equipmentId ? { ownerType: 'EQUIPMENT', ownerId: equipmentId } : undefined }),
     enabled: hasPermission('attachments.read'),
   });
 
@@ -26,14 +48,15 @@ export function AttachmentPanel() {
       return apiClient.post('/attachments', data, { headers: { 'Content-Type': undefined } });
     },
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['attachments', 'list'] });
       setFile(null);
+      if (fileInput.current) fileInput.current.value = '';
       setMessage('Uploaded to quarantine.');
     },
     onError: (e) => setMessage(e.response?.data?.error?.message || 'Upload unavailable.'),
   });
 
   const items = list.data?.data?.data || [];
+  const hasSelectedOwner = options.data?.some(owner => owner.id === ownerId);
 
   const downloadFile = async (item) => {
     try {
@@ -51,39 +74,49 @@ export function AttachmentPanel() {
     }
   };
 
+  if (!canUpload && !hasPermission('attachments.read')) return <p role="alert">Attachment access is unavailable for this role.</p>;
+
   return (
     <section className="card" style={{ padding: '1.5rem' }}>
       <h2>Attachments</h2>
+      {equipmentId && <p>Showing attachments for the selected equipment. <Link to="/attachments">Show all attachments</Link></p>}
       <p style={{ color: 'var(--color-text-muted)', marginBottom: '1rem' }}>
         Uploads are quarantined. Downloads require a CLEAN scan and current access to the parent record.
       </p>
 
-      {hasPermission('attachments.upload') && (
+      {canUpload && (
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            upload.mutate();
+            if (hasSelectedOwner && file && !upload.isPending) {
+              setMessage('');
+              upload.mutate();
+            }
           }}
           style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', alignItems: 'flex-end', marginBottom: '1.5rem' }}
         >
           <label style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
             Owner type
-            <select value={type} onChange={(e) => setType(e.target.value)}>
-              {['EQUIPMENT', 'WORK_ORDER', 'BREAKDOWN', 'MOVEMENT', 'REQUIREMENT'].map((x) => (
-                <option key={x} value={x}>{x}</option>
+            <select value={type} disabled={!!equipmentId || upload.isPending} onChange={(e) => { setType(e.target.value); setOwner(''); }}>
+              {ownerTypes.map((x) => (
+                <option key={x} value={x}>{owners[x].label}</option>
               ))}
             </select>
           </label>
           <label style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
-            Owner ID
-            <input required value={ownerId} onChange={(e) => setOwner(e.target.value)} placeholder="UUID" />
+            Owner record
+            <select required value={ownerId} disabled={!!equipmentId || options.isPending || upload.isPending} onChange={(e) => setOwner(e.target.value)}>
+              <option value="">Select {owners[type].label.toLowerCase()}</option>
+              {options.data?.map(owner => <option key={owner.id} value={owner.id}>{owners[type].display(owner)}</option>)}
+            </select>
           </label>
-          <input required type="file" accept=".pdf,.png,.jpg,.jpeg,.csv" onChange={(e) => setFile(e.target.files[0])} />
-          <button className="btn btn-primary" disabled={!file || upload.isPending}>
+          <label>File <input ref={fileInput} required type="file" accept=".pdf,.png,.jpg,.jpeg,.csv" disabled={upload.isPending} onChange={(e) => setFile(e.target.files[0] || null)} /></label>
+          <button className="btn btn-primary" disabled={!hasSelectedOwner || !file || upload.isPending}>
             {upload.isPending ? 'Uploading…' : 'Upload'}
           </button>
         </form>
       )}
+      {options.error && <p role="alert">Unable to load attachment owner records.</p>}
 
       {message && <p role="status" style={{ marginBottom: '1rem' }}>{message}</p>}
 
@@ -95,38 +128,38 @@ export function AttachmentPanel() {
         ) : !items.length ? (
           <p>No attachments found.</p>
         ) : (
-          <table className="table" style={{ width: '100%' }}>
-            <thead>
-              <tr>
-                <th>File Name</th>
-                <th>Owner Type</th>
-                <th>Media Type</th>
-                <th>Size</th>
-                <th>Scan Status</th>
-                <th>Uploaded</th>
-                <th>Action</th>
-              </tr>
-            </thead>
-            <tbody>
+          <Table className="table" style={{ width: '100%' }}>
+            <TableHeader>
+              <TableRow>
+                <TableHead>File Name</TableHead>
+                <TableHead>Owner Type</TableHead>
+                <TableHead>Media Type</TableHead>
+                <TableHead>Size</TableHead>
+                <TableHead>Scan Status</TableHead>
+                <TableHead>Uploaded</TableHead>
+                <TableHead>Action</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {items.map((item) => (
-                <tr key={item.id}>
-                  <td>{item.fileName}</td>
-                  <td>{item.ownerType}</td>
-                  <td>{item.mediaType}</td>
-                  <td>{(item.sizeBytes / 1024).toFixed(1)} KB</td>
-                  <td>{item.scanStatus}</td>
-                  <td>{new Date(item.createdAt).toLocaleDateString()}</td>
-                  <td>
+                <TableRow key={item.id}>
+                  <TableCell>{item.fileName}</TableCell>
+                  <TableCell>{item.ownerType}</TableCell>
+                  <TableCell>{item.mediaType}</TableCell>
+                  <TableCell>{(item.sizeBytes / 1024).toFixed(1)} KB</TableCell>
+                  <TableCell><StatusBadge status={item.scanStatus} /></TableCell>
+                  <TableCell>{new Date(item.createdAt).toLocaleDateString()}</TableCell>
+                  <TableCell>
                     {item.scanStatus === 'CLEAN' ? (
                       <button className="btn btn-secondary" onClick={() => downloadFile(item)}>Download</button>
                     ) : (
                       <span>{item.scanStatus}</span>
                     )}
-                  </td>
-                </tr>
+                  </TableCell>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
+            </TableBody>
+          </Table>
         )
       )}
     </section>

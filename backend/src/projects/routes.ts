@@ -62,11 +62,11 @@ export function createProjectRouter(repository: AstrakRepository) {
   });
   router.get('/projects/:projectId/sites', auth, requirePermission('sites.read'), validate('params', projectIdParams), validate('query', nestedSiteQuerySchema), async (req, res) => {
     const { projectId } = res.locals.validated.params as { projectId: string };
-    const { page, pageSize, status, sort, order } = res.locals.validated.query as { page: number; pageSize: number; status?: string; sort?: string; order: 'asc' | 'desc' };
+    const { page, pageSize, status, sort, order, q } = res.locals.validated.query as { page: number; pageSize: number; status?: string; sort?: string; q?: string; order: 'asc' | 'desc' };
     assertSort(sort, ['code', 'name', 'status', 'createdAt']);
     const project = await repository.findProjectInScope(projectId, req.actor!);
     if (!project) throw notFound();
-    const result = await repository.listSites(req.actor!, projectId, page, pageSize, status, sort, order);
+    const result = await repository.listSites(req.actor!, projectId, page, pageSize, status, sort, order, q);
     res.json({ data: result.rows.map(siteDto), meta: pageMeta(req.requestId, page, pageSize, result.total) });
   });
   router.post('/projects/:projectId/sites', auth, requireCsrf, requirePermission('sites.manage'), validate('params', projectIdParams), validate('body', siteCreateSchema), async (req, res) => {
@@ -76,9 +76,9 @@ export function createProjectRouter(repository: AstrakRepository) {
     res.status(201).json({ data: siteDto(result), meta: { requestId: req.requestId } });
   });
   router.get('/sites', auth, requirePermission('sites.read'), validate('query', siteQuerySchema), async (req, res) => {
-    const { projectId, page, pageSize, status, sort, order } = res.locals.validated.query as { projectId?: string; page: number; pageSize: number; status?: string; sort?: string; order: 'asc' | 'desc' };
+    const { projectId, page, pageSize, status, sort, order, q } = res.locals.validated.query as { projectId?: string; page: number; pageSize: number; status?: string; sort?: string; q?: string; order: 'asc' | 'desc' };
     assertSort(sort, ['code', 'name', 'status', 'createdAt']);
-    const result = await repository.listSites(req.actor!, projectId, page, pageSize, status, sort, order);
+    const result = await repository.listSites(req.actor!, projectId, page, pageSize, status, sort, order, q);
     res.json({ data: result.rows.map(siteDto), meta: pageMeta(req.requestId, page, pageSize, result.total) });
   });
   router.get('/sites/:siteId', auth, requirePermission('sites.read'), validate('params', siteIdParams), async (req, res) => {

@@ -1,8 +1,7 @@
 import { apiClient, setCsrfToken, clearCsrfToken } from './client';
 
 
-// Session bootstrap rotates the CSRF token; share concurrent requests so
-// development StrictMode cannot leave the client holding an obsolete token.
+// Share concurrent bootstraps within this tab.
 let pendingSession;
 
 export const authApi = {

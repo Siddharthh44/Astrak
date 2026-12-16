@@ -193,7 +193,7 @@ function jobDto(row: any) {
     importedRows: row.importedRows, rejectedRows: row.rejectedRows };
 }
 
-export function createImportRouter(repository: AstrakRepository, db: PrismaClient) {
+export function createImportRouter(repository: AstrakRepository, db: PrismaClient, hostedWorkerEnabled = false) {
   const router = Router();
   const auth = requireAuth(repository);
   const admin = [auth, requireRole('ADMINISTRATOR'), requirePermission('settings.manage')] as const;
@@ -209,7 +209,7 @@ export function createImportRouter(repository: AstrakRepository, db: PrismaClien
     res.json({ data: report, meta: { requestId: req.requestId } });
   });
   router.post('/imports/:validationId/commit', ...admin, requireCsrf, validate('params', idParams), validate('body', commitBody), async (req, res) => {
-    if (process.env.VERCEL) throw new ApiError(503, 'IMPORT_WORKER_UNAVAILABLE', 'Historical import processing is unavailable on this host.');
+    if (process.env.VERCEL && !hostedWorkerEnabled) throw new ApiError(503, 'IMPORT_WORKER_UNAVAILABLE', 'Historical import processing is unavailable on this host.');
     const { validationId } = res.locals.validated.params as z.infer<typeof idParams>;
     const input = res.locals.validated.body as z.infer<typeof commitBody>;
     const prior = await (db as any).importBatch.findUnique({ where: { idempotencyKey: input.idempotencyKey } });

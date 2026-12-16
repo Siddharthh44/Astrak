@@ -1,4 +1,7 @@
-import React from 'react';
+import React, { useMemo } from 'react';
+import { flexRender, getCoreRowModel, useReactTable } from '@tanstack/react-table';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/shadcn/table';
+import { Skeleton } from '@/components/shadcn/skeleton';
 import { ChevronUp, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 import { EmptyState, ErrorState } from './StateBoxes';
 
@@ -20,30 +23,42 @@ export function DataTable({
   totalPages,
   total,
   onPageChange,
+  paginationLabel,
 }) {
+  const tableColumns = useMemo(() => columns.map((column) => ({
+    id: column.key,
+    header: column.label,
+    meta: { align: column.align, sortable: column.sortable },
+    cell: ({ row }) => column.render ? column.render(row.original) : row.original[column.key] ?? '—',
+  })), [columns]);
+  const table = useReactTable({
+    data: rows, columns: tableColumns, getRowId: rowKey, getCoreRowModel: getCoreRowModel(),
+    manualSorting: true, manualPagination: true,
+  });
+
   if (loading) {
     return (
       <div className="table-container">
-        <table className="data-table">
-          <thead>
-            <tr>
+        <Table className="data-table">
+          <TableHeader>
+            <TableRow>
               {columns.map((c) => (
-                <th key={c.key}>{c.label}</th>
+                <TableHead key={c.key}>{c.label}</TableHead>
               ))}
-            </tr>
-          </thead>
-          <tbody>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
             {Array.from({ length: 5 }).map((_, i) => (
-              <tr key={i}>
+              <TableRow key={i}>
                 {columns.map((c) => (
-                  <td key={c.key}>
-                    <div className="skeleton-line" style={{ width: '75%', height: '14px' }} />
-                  </td>
+                  <TableCell key={c.key}>
+                    <Skeleton className="h-3.5 w-3/4" />
+                  </TableCell>
                 ))}
-              </tr>
+              </TableRow>
             ))}
-          </tbody>
-        </table>
+          </TableBody>
+        </Table>
       </div>
     );
   }
@@ -59,47 +74,54 @@ export function DataTable({
   return (
     <div className="table-wrapper">
       <div className="table-container">
-        <table className="data-table">
-          <thead>
-            <tr>
-              {columns.map((col) => {
-                const sortable = col.sortable && onSort;
-                const isSorted = sortBy === col.key;
+        <Table className="data-table">
+          <TableHeader>
+            <TableRow>
+              {table.getFlatHeaders().map(({ id, column }) => {
+                const { align, sortable } = column.columnDef.meta;
+                const isSorted = sortBy === id;
+                const label = column.columnDef.header;
                 return (
-                  <th
-                    key={col.key}
-                    style={{ textAlign: col.align || 'left', cursor: sortable ? 'pointer' : 'default' }}
-                    onClick={() => sortable && onSort(col.key)}
-                  >
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                      {col.label}
-                      {sortable && isSorted && (sortOrder === 'asc' ? <ChevronUp size={13} /> : <ChevronDown size={13} />)}
-                    </span>
-                  </th>
+                  <TableHead key={id} scope="col" style={{ textAlign: align || 'left' }}
+                    aria-sort={sortable && isSorted ? (sortOrder === 'asc' ? 'ascending' : 'descending') : undefined}>
+                    {sortable && onSort ? (
+                      <button type="button" className="table-sort-button" onClick={() => onSort(id)}>
+                        {label}
+                        {isSorted && (sortOrder === 'asc' ? <ChevronUp size={13} /> : <ChevronDown size={13} />)}
+                      </button>
+                    ) : label}
+                  </TableHead>
                 );
               })}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row) => (
-              <tr
-                key={rowKey(row)}
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {table.getRowModel().rows.map((row) => (
+              <TableRow
+                key={row.id}
                 className={onRowClick ? 'data-table-row--clickable' : ''}
-                onClick={() => onRowClick?.(row)}
+                onClick={() => onRowClick?.(row.original)}
+                tabIndex={onRowClick ? 0 : undefined}
+                onKeyDown={onRowClick ? (event) => {
+                  if (event.target === event.currentTarget && ['Enter', ' '].includes(event.key)) {
+                    event.preventDefault();
+                    onRowClick(row.original);
+                  }
+                } : undefined}
               >
-                {columns.map((col) => (
-                  <td key={col.key} style={{ textAlign: col.align || 'left' }}>
-                    {col.render ? col.render(row) : row[col.key] ?? '—'}
-                  </td>
+                {row.getVisibleCells().map((cell) => (
+                  <TableCell key={cell.id} style={{ textAlign: cell.column.columnDef.meta.align || 'left' }}>
+                    {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                  </TableCell>
                 ))}
-              </tr>
+              </TableRow>
             ))}
-          </tbody>
-        </table>
+          </TableBody>
+        </Table>
       </div>
 
       {page !== undefined && totalPages !== undefined && totalPages > 0 && (
-        <div className="table-pagination">
+        <nav className="table-pagination" aria-label={paginationLabel || 'Table pages'}>
           <span className="table-pagination-info">
             Page <strong>{page}</strong> of <strong>{Math.max(totalPages, 1)}</strong>
             {total !== undefined && <> · {total} total</>}
@@ -122,7 +144,7 @@ export function DataTable({
               Next <ChevronRight size={14} />
             </button>
           </div>
-        </div>
+        </nav>
       )}
     </div>
   );

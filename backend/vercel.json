@@ -1,5 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "buildCommand": "npm run build",
-  "functions": { "api/index.ts": { "includeFiles": "package.json" } }
+  "buildCommand": "npm run build:vercel",
+  "regions": ["sin1"],
+  "functions": { "api/index.ts": { "maxDuration": 180, "includeFiles": "{package.json,node_modules/.prisma/client/**,node_modules/express/**,node_modules/argon2/prebuilds/linux-*/**,node_modules/pdfkit/js/data/**}" } }
 }
