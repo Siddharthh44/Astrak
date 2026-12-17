@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import React, { useEffect, useState } from 'react';
+import { useQuery, useMutation } from '@tanstack/react-query';
 import { apiClient } from '../../api/client';
 import { useAuth } from '../../auth/useAuth';
 import { DataTable } from '../../components/ui/DataTable';
@@ -8,16 +8,24 @@ import { Drawer } from '../../components/ui/Drawer';
 import { Tabs } from '../../components/ui/Tabs';
 import { EmptyState, ErrorState } from '../../components/ui/StateBoxes';
 import { Plus, CalendarCheck, History, Info } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
+import { EquipmentStateActions } from './EquipmentStateActions';
 
 export function EquipmentOperations() {
   const { hasPermission } = useAuth();
-  const qc = useQueryClient();
   const [category, setCategory] = useState('');
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
-  const [selectedId, setSelectedId] = useState('');
+  const [params, setParams] = useSearchParams();
+  const selectedId = params.get('equipmentId') || '';
+  const setSelectedId = (id) => setParams(current => {
+    const next = new URLSearchParams(current);
+    if (id) next.set('equipmentId', id);
+    else next.delete('equipmentId');
+    return next;
+  });
   const [drawerTab, setDrawerTab] = useState('overview');
-  const [assignment, setAssignment] = useState('');
+  const [assignment, setAssignment] = useState(null);
   const [dates, setDates] = useState({ from: '', through: '' });
   const [range, setRange] = useState(null);
   const [page, setPage] = useState(1);
@@ -29,7 +37,7 @@ export function EquipmentOperations() {
 
   const fleet = useQuery({
     queryKey: ['fleet-categories', category, page],
-    queryFn: () => apiClient.get('/equipment', { params: { page, pageSize: 25, ...(category ? { categoryId: category } : {}) } }),
+    queryFn: () => apiClient.get('/equipment', { params: { page, pageSize: 10, ...(category ? { categoryId: category } : {}) } }),
   });
 
   const detail = useQuery({
@@ -50,29 +58,26 @@ export function EquipmentOperations() {
     enabled: !!selectedId && !!range,
   });
 
-  const refresh = () => {
-    qc.invalidateQueries({ queryKey: ['categories'] });
-    qc.invalidateQueries({ queryKey: ['fleet-categories'] });
-    qc.invalidateQueries({ queryKey: ['equipment'] });
-    qc.invalidateQueries({ queryKey: ['equipment-detail'] });
-  };
-
   const createCategory = useMutation({
     mutationFn: () => apiClient.post('/equipment-categories', { code, name }),
     onSuccess: () => {
       setCode('');
       setName('');
-      refresh();
     },
   });
 
   const assignCategory = useMutation({
     mutationFn: () => apiClient.patch(`/equipment/${selectedId}`, { categoryId: assignment || null }),
-    onSuccess: refresh,
+    onSuccess: () => setAssignment(null),
   });
 
   const rows = fleet.data?.data?.data || [];
   const meta = fleet.data?.data?.meta;
+  const totalPages = Math.max(meta?.totalPages || 0, 1);
+
+  useEffect(() => {
+    if (fleet.data && page > totalPages) setPage(totalPages);
+  }, [fleet.data, page, totalPages]);
   const cats = categories.data?.data?.data || [];
   const catNameById = Object.fromEntries(cats.map((c) => [c.id, c.name]));
   const item = detail.data?.data?.data;
@@ -98,7 +103,7 @@ export function EquipmentOperations() {
   ];
 
   return (
-    <section className="card" style={{ marginTop: '1.5rem', padding: '1.25rem' }}>
+    <section className="card" style={{ padding: '1.25rem' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '1rem', marginBottom: '1rem' }}>
         <div>
           <h2 style={{ margin: 0, fontSize: '1.125rem' }}>Categories, Details & Availability</h2>
@@ -171,14 +176,14 @@ export function EquipmentOperations() {
           setDrawerTab('overview');
         }}
         page={page}
-        totalPages={meta?.totalPages || 1}
+        totalPages={totalPages}
         total={meta?.total}
         onPageChange={setPage}
       />
 
       <Drawer
         open={!!selectedId}
-        onClose={() => setSelectedId('')}
+        onClose={() => { setSelectedId(''); setAssignment(null); }}
         title={item ? `${item.equipmentCode} — ${item.name}` : 'Equipment Details'}
         subtitle={item ? `${catNameById[item.categoryId] || item.type || 'Asset'} · ${formatEnumLabel(item.currentStatus)}` : undefined}
       >
@@ -238,7 +243,7 @@ export function EquipmentOperations() {
                     >
                       <label className="filter-field" style={{ flex: 1 }}>
                         Assigned Category
-                        <select value={assignment} onChange={(e) => setAssignment(e.target.value)}>
+                        <select value={assignment ?? item.categoryId ?? ''} onChange={(e) => setAssignment(e.target.value)}>
                           <option value="">Uncategorized</option>
                           {cats
                             .filter((c) => c.active || c.id === assignment)
@@ -249,11 +254,13 @@ export function EquipmentOperations() {
                             ))}
                         </select>
                       </label>
-                      <button type="submit" className="btn btn-primary btn-sm" disabled={assignCategory.isPending}>
+                      <button type="submit" className="btn btn-primary btn-sm" disabled={assignCategory.isPending || assignment === null}>
                         {assignCategory.isPending ? 'Saving…' : 'Save Category'}
                       </button>
                     </form>
                   )}
+                  {assignCategory.error && <p role="alert">{assignCategory.error.response?.data?.error?.message || 'Unable to save category.'}</p>}
+                  <EquipmentStateActions key={item.id} equipment={item} reload={detail.refetch} />
 
                   <div>
                     <div style={{ color: 'var(--color-text-secondary)', fontSize: '0.75rem', marginBottom: '0.35rem', display: 'flex', alignItems: 'center', gap: '4px' }}>

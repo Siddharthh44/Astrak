@@ -12,7 +12,9 @@ export type MaintenanceSummary = {
   upcomingAtOrBelowHours: number | null;
 };
 
-export function calculateMaintenanceSummary(equipment: EquipmentRecord, upcomingAtOrBelowHours = equipment.upcomingAtOrBelowHours ?? 50, maintenanceInProgress = false): MaintenanceSummary {
+type MaintenanceMeter = Pick<EquipmentRecord, 'latestVerifiedHours' | 'lastMaintenanceHours' | 'maintenanceIntervalHours' | 'upcomingAtOrBelowHours'>;
+
+export function calculateMaintenanceSummary<T extends MaintenanceMeter>(equipment: T, upcomingAtOrBelowHours = equipment.upcomingAtOrBelowHours ?? 50, maintenanceInProgress = false): MaintenanceSummary {
   const interval = equipment.maintenanceIntervalHours > 0 ? equipment.maintenanceIntervalHours : 250;
   if (equipment.latestVerifiedHours === null || equipment.lastMaintenanceHours === null) {
     return {

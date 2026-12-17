@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Navigate, useLocation } from 'react-router-dom';
+import { Link, Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from './useAuth';
 import { protectedRouteDecision } from './session-state.js';
 
-export function ProtectedRoute({ children, requiredPermission }) {
+export function ProtectedRoute({ children, requiredPermission, requiredAnyPermission }) {
   const { isAuthenticated, isLoading, sessionUnavailable, sessionRetryAfter, permissions, reloadSession } = useAuth();
   const [countdown, setCountdown] = useState(sessionRetryAfter || 0);
 
@@ -17,7 +17,7 @@ export function ProtectedRoute({ children, requiredPermission }) {
     return () => clearInterval(timer);
   }, [countdown]);
   const location = useLocation();
-  const decision = protectedRouteDecision({ isAuthenticated, isLoading, sessionUnavailable, permissions }, requiredPermission);
+  const decision = protectedRouteDecision({ isAuthenticated, isLoading, sessionUnavailable, permissions }, requiredPermission, requiredAnyPermission);
 
   if (decision === 'loading') {
     return (
@@ -57,11 +57,9 @@ export function ProtectedRoute({ children, requiredPermission }) {
       <div style={{ padding: '2rem', textAlign: 'center', maxWidth: '600px', margin: '4rem auto' }} className="card">
         <h2 style={{ color: 'var(--color-priority-urgent)', marginBottom: '1rem' }}>403 — Insufficient Permissions</h2>
         <p style={{ color: 'var(--color-text-secondary)', marginBottom: '1.5rem' }}>
-          This operation requires the permission <code>{requiredPermission}</code>, which is not granted in your effective access scope.
+          This operation requires the permission <code>{requiredPermission || requiredAnyPermission?.join(' or ')}</code>, which is not granted in your effective access scope.
         </p>
-        <button className="btn btn-primary" onClick={() => window.history.back()}>
-          Return to Permitted Section
-        </button>
+        <Link className="btn btn-primary" to="/dashboard" replace>Return to Dashboard</Link>
       </div>
     );
   }

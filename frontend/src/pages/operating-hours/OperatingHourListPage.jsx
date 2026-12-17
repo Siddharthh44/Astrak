@@ -1,20 +1,37 @@
 import { ReadingCorrections } from './ReadingCorrections';
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState } from 'react';
 import { Clock, Plus, CheckCircle, XCircle, AlertCircle, RefreshCw, Filter, Check, X } from 'lucide-react';
 import { StatusBadge } from '../../components/ui/StatusBadge';
+import { Modal } from '../../components/ui/Modal';
 import { useAuth } from '../../auth/useAuth';
 import { PERMISSIONS } from '../../auth/permissions';
 import { readingsApi } from '../../api/readings.api';
-import { equipmentApi } from '../../api/equipment.api';
+import { useScopedOptions } from '../../api/scoped-options';
+import { useQuery } from '@tanstack/react-query';
+import { useSearchParams } from 'react-router-dom';
 export function OperatingHourListPage() {
   const { user, hasPermission } = useAuth();
-  const [equipmentList, setEquipmentList] = useState([]);
-  const [selectedEquipmentId, setSelectedEquipmentId] = useState('');
-  const [equipmentLoading, setEquipmentLoading] = useState(true);
-  const [equipmentError, setEquipmentError] = useState(null);
-  const [readings, setReadings] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  const [params, setParams] = useSearchParams();
+  const fleet = useScopedOptions('scoped-equipment');
+  const equipmentList = fleet.data || [];
+  const requestedEquipmentId = params.get('equipmentId');
+  const selectedEquipmentId = equipmentList.some(eq => eq.id === requestedEquipmentId)
+    ? requestedEquipmentId
+    : requestedEquipmentId ? '' : equipmentList[0]?.id || '';
+  const setSelectedEquipmentId = (id) => setParams(id ? { equipmentId: id } : {});
+  const equipmentLoading = fleet.isPending;
+  const equipmentError = fleet.error?.response?.data?.error?.message || fleet.error?.message;
+  const loadEquipment = fleet.refetch;
+  const query = useQuery({
+    queryKey: ['hour-readings', selectedEquipmentId],
+    queryFn: () => readingsApi.getReadings(selectedEquipmentId),
+    enabled: !!selectedEquipmentId,
+  });
+  const readings = query.data?.data?.data || [];
+  const loading = query.isLoading;
+  const fetchReadings = query.refetch;
+  const [actionError, setError] = useState(null);
+  const error = actionError || query.error?.response?.data?.error?.message || query.error?.message;
   const [actionSuccess, setActionSuccess] = useState(null);
 
   // Form modal state
@@ -22,7 +39,10 @@ export function OperatingHourListPage() {
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState(null);
   const [submittedHours, setSubmittedHours] = useState('');
-  const [readAt, setReadAt] = useState(() => new Date().toISOString().slice(0, 16));
+  const [readAt, setReadAt] = useState(() => {
+    const now = new Date();
+    return new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+  });
   const [source, setSource] = useState('MANUAL');
   const [remarks, setRemarks] = useState('');
 
@@ -31,52 +51,11 @@ export function OperatingHourListPage() {
   const [rejectReason, setRejectReason] = useState('');
   const [rejectError, setRejectError] = useState(null);
 
-  const loadEquipment = useCallback(async () => {
-    setEquipmentLoading(true);
-    setEquipmentError(null);
-    try {
-      const res = await equipmentApi.getEquipmentList({ page: 1, pageSize: 100 });
-      const list = res.data?.data || [];
-      setEquipmentList(list);
-      setSelectedEquipmentId((current) => list.some((eq) => eq.id === current) ? current : list[0]?.id || '');
-    } catch (err) {
-      setEquipmentList([]);
-      setSelectedEquipmentId('');
-      setEquipmentError(err.response?.data?.error?.message || err.message || 'Failed to load equipment');
-    } finally {
-      setEquipmentLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    loadEquipment();
-  }, [loadEquipment]);
-
-  // Fetch readings for selected equipment
-  const fetchReadings = useCallback(() => {
-    if (!selectedEquipmentId) { setReadings([]); setLoading(false); return; }
-    setLoading(true);
-    setError(null);
-    readingsApi
-      .getReadings(selectedEquipmentId)
-      .then((res) => {
-        setReadings(res.data?.data || []);
-        setLoading(false);
-      })
-      .catch((err) => {
-        setError(err.response?.data?.error?.message || err.message || 'Failed to load readings');
-        setLoading(false);
-      });
-  }, [selectedEquipmentId]);
-
-  useEffect(() => {
-    fetchReadings();
-  }, [fetchReadings]);
-
   const selectedEquipment = equipmentList.find((e) => e.id === selectedEquipmentId);
 
   const handleSubmitReading = async (e) => {
     e.preventDefault();
+    if (!selectedEquipment || submitting) return;
     setFormError(null);
     const hoursNum = parseFloat(submittedHours);
 
@@ -101,7 +80,6 @@ export function OperatingHourListPage() {
       setShowSubmitModal(false);
       setSubmittedHours('');
       setRemarks('');
-      fetchReadings();
     } catch (err) {
       setFormError(err.response?.data?.error?.message || err.message || 'Submission failed');
     } finally {
@@ -115,8 +93,6 @@ export function OperatingHourListPage() {
     try {
       await readingsApi.verifyReading(readingId, 'VERIFY');
       setActionSuccess('Reading verified successfully.');
-      fetchReadings();
-      loadEquipment();
     } catch (err) {
       setError(err.response?.data?.error?.message || err.message || 'Failed to verify reading');
     }
@@ -134,7 +110,6 @@ export function OperatingHourListPage() {
       setActionSuccess('Reading rejected.');
       setRejectingReadingId(null);
       setRejectReason('');
-      fetchReadings();
     } catch (err) {
       setRejectError(err.response?.data?.error?.message || err.message || 'Failed to reject reading');
     }
@@ -145,7 +120,8 @@ export function OperatingHourListPage() {
 
   return (
     <div>
-      <ReadingCorrections equipmentId={selectedEquipmentId} readings={readings} onChanged={() => { fetchReadings(); loadEquipment(); }} />
+      {!equipmentLoading && requestedEquipmentId && !selectedEquipmentId && <p role="alert">The requested equipment is unavailable in your scope.</p>}
+      <ReadingCorrections equipmentId={selectedEquipmentId} readings={readings} />
       {/* Page Header */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem', flexWrap: 'wrap', gap: '1rem' }}>
         <div>
@@ -156,12 +132,12 @@ export function OperatingHourListPage() {
         </div>
 
         <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-          <button className="btn btn-secondary btn-sm" onClick={fetchReadings} disabled={loading} title="Refresh readings list">
+          <button className="btn btn-secondary btn-sm" onClick={fetchReadings} disabled={!selectedEquipmentId || query.isFetching} title="Refresh readings list">
             <RefreshCw size={14} className={loading ? 'spin' : ''} />
             <span>Refresh</span>
           </button>
           {canSubmit && (
-            <button className="btn btn-primary" onClick={() => { setFormError(null); setShowSubmitModal(true); }}>
+            <button className="btn btn-primary" disabled={!selectedEquipment} onClick={() => { setFormError(null); setShowSubmitModal(true); }}>
               <Plus size={16} />
               <span>Submit Reading</span>
             </button>
@@ -373,29 +349,23 @@ export function OperatingHourListPage() {
       </div>
 
       {/* Submit Reading Modal */}
-      {showSubmitModal && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(0,0,0,0.5)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1000,
-            padding: '1rem',
-          }}
-        >
-          <div className="card" style={{ maxWidth: '500px', width: '100%', padding: '1.75rem' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
-              <h2 style={{ fontSize: '1.25rem', fontWeight: 700 }}>Submit Operating Reading</h2>
-              <button
-                onClick={() => setShowSubmitModal(false)}
-                style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--color-text-muted)' }}
-              >
-                <X size={20} />
-              </button>
-            </div>
+      <Modal
+        open={showSubmitModal}
+        onClose={() => setShowSubmitModal(false)}
+        title="Submit Operating Reading"
+        maxWidth="500px"
+        busy={submitting}
+        footer={
+          <>
+            <button type="button" className="btn btn-secondary" onClick={() => setShowSubmitModal(false)} disabled={submitting}>
+              Cancel
+            </button>
+            <button type="submit" className="btn btn-primary" form="submit-reading-form" disabled={submitting || !selectedEquipment}>
+              {submitting ? 'Submitting to Backend...' : 'Submit Reading'}
+            </button>
+          </>
+        }
+      >
 
             {formError && (
               <div
@@ -413,7 +383,7 @@ export function OperatingHourListPage() {
               </div>
             )}
 
-            <form onSubmit={handleSubmitReading}>
+            <form id="submit-reading-form" onSubmit={handleSubmitReading}>
               <div style={{ marginBottom: '1rem' }}>
                 <label style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, marginBottom: '0.375rem' }}>
                   Equipment
@@ -486,48 +456,32 @@ export function OperatingHourListPage() {
                 />
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  onClick={() => setShowSubmitModal(false)}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="btn btn-primary"
-                  disabled={submitting}
-                >
-                  {submitting ? 'Submitting to Backend...' : 'Submit Reading'}
-                </button>
-              </div>
             </form>
-          </div>
-        </div>
-      )}
+      </Modal>
 
       {/* Reject Reading Modal */}
-      {rejectingReadingId && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(0,0,0,0.5)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1000,
-            padding: '1rem',
-          }}
-        >
-          <div className="card" style={{ maxWidth: '440px', width: '100%', padding: '1.5rem' }}>
-            <h2 style={{ fontSize: '1.125rem', fontWeight: 700, marginBottom: '0.5rem', color: 'var(--color-priority-urgent)' }}>
-              Reject Operating Reading
-            </h2>
-            <p style={{ fontSize: '0.8125rem', color: 'var(--color-text-secondary)', marginBottom: '1rem' }}>
-              Please provide an explanatory reason for rejecting this meter submission. The submission will not update official operating hours.
-            </p>
+      <Modal
+        open={!!rejectingReadingId}
+        onClose={() => setRejectingReadingId(null)}
+        title="Reject Operating Reading"
+        subtitle="Please provide an explanatory reason for rejecting this meter submission. The submission will not update official operating hours."
+        maxWidth="440px"
+        footer={
+          <>
+            <button type="button" className="btn btn-secondary" onClick={() => setRejectingReadingId(null)}>
+              Cancel
+            </button>
+            <button
+              type="submit"
+              form="reject-reading-form"
+              className="btn"
+              style={{ backgroundColor: 'var(--color-priority-urgent)', color: '#fff' }}
+            >
+              Confirm Rejection
+            </button>
+          </>
+        }
+      >
 
             {rejectError && (
               <div
@@ -545,7 +499,7 @@ export function OperatingHourListPage() {
               </div>
             )}
 
-            <form onSubmit={handleReject}>
+            <form id="reject-reading-form" onSubmit={handleReject}>
               <div style={{ marginBottom: '1.25rem' }}>
                 <label style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, marginBottom: '0.375rem' }}>
                   Rejection Reason *
@@ -559,27 +513,8 @@ export function OperatingHourListPage() {
                   style={{ width: '100%', padding: '0.5rem 0.75rem', borderRadius: 'var(--radius-md)', border: '1px solid var(--color-border)', backgroundColor: 'var(--color-surface)', outline: 'none' }}
                 />
               </div>
-
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  onClick={() => setRejectingReadingId(null)}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="btn"
-                  style={{ backgroundColor: 'var(--color-priority-urgent)', color: '#fff' }}
-                >
-                  Confirm Rejection
-                </button>
-              </div>
             </form>
-          </div>
-        </div>
-      )}
+      </Modal>
     </div>
   );
 }

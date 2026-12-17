@@ -19,12 +19,13 @@ export function classifySessionFailure(error) {
   return error?.response?.status === 401 ? 'unauthenticated' : 'unavailable';
 }
 
-export function protectedRouteDecision({ isLoading, isAuthenticated, sessionUnavailable, permissions }, requiredPermission) {
+export function protectedRouteDecision({ isLoading, isAuthenticated, sessionUnavailable, permissions }, requiredPermission, requiredAnyPermission) {
   if (isLoading) return 'loading';
   if (sessionUnavailable) return 'unavailable';
   if (!isAuthenticated) return 'unauthenticated';
   if (requiredPermission && !Array.isArray(permissions)) return 'forbidden';
   if (requiredPermission && !permissions.includes(requiredPermission)) return 'forbidden';
+  if (requiredAnyPermission && (!Array.isArray(permissions) || !requiredAnyPermission.some((permission) => permissions.includes(permission)))) return 'forbidden';
   return 'allowed';
 }
 

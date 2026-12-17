@@ -8,7 +8,10 @@ export function LoginPage() {
   const { login } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  const from = location.state?.from?.pathname || '/dashboard';
+  const previous = location.state?.from;
+  const from = previous?.pathname?.startsWith('/') && !previous.pathname.startsWith('//')
+    ? { pathname: previous.pathname, search: previous.search, hash: previous.hash }
+    : '/dashboard';
 
   const defaultEmail = '';
   const defaultPassword = '';

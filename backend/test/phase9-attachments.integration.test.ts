@@ -11,7 +11,8 @@ import { PrismaAstrakRepository } from '../src/db/prisma-repository.js';
 import { PrismaWorkOrderRepository } from '../src/maintenance/prisma-work-order-repository.js';
 import { sha256 } from '../src/auth/crypto.js';
 import { readDatabaseTestConfig } from './helpers/database-safety.js';
-import { safeAttachmentName, validatedMedia } from '../src/attachments/storage.js';
+import { localQuarantineStorage, safeAttachmentName, validatedMedia } from '../src/attachments/storage.js';
+import { clamAvScanner, scanNextAttachment } from '../src/attachments/scan-worker.js';
 import { ownerClosure, reconcileRetention, retentionDeadline } from '../src/attachments/retention.js';
 
 const { integrationEnabled, skipReason } = readDatabaseTestConfig();
@@ -97,6 +98,86 @@ if (!integrationEnabled) {
     expect((await db.attachment.findUniqueOrThrow({ where: { id } })).deletedAt).not.toBeNull();
     expect((await request(app).get(`/api/v1/attachments/${id}`).set('Cookie', cookie)).status).toBe(404);
   }, 30_000);
+
+  async function uploadForScan(bytes: Buffer) {
+    const result = await request(app).post('/api/v1/attachments').set('Cookie', cookie).set('X-CSRF-Token', csrf)
+      .field('ownerType', 'EQUIPMENT').field('ownerId', 'dddddddd-dddd-4ddd-8ddd-dddddddddddd')
+      .attach('file', bytes, { filename: 'worker-fixture.csv', contentType: 'text/csv' });
+    expect(result.status, JSON.stringify(result.body)).toBe(201);
+    const id = result.body.data.id as string;
+    attachmentIds.push(id);
+    return id;
+  }
+
+  it('keeps bytes private and claims only once before publishing a clean verdict', async () => {
+    const bytes = Buffer.from('equipment,hours\nfixture,50\n');
+    const id = await uploadForScan(bytes);
+    const storage = localQuarantineStorage(quarantineDir);
+    expect((await request(app).get(`/api/v1/attachments/${id}/download`)).status).toBe(401);
+    expect((await request(app).patch(`/api/v1/attachments/${id}`).set('Cookie', cookie)
+      .set('X-CSRF-Token', csrf).send({ scanStatus: 'CLEAN' })).status).toBe(404);
+    let started!: () => void;
+    let release!: () => void;
+    const startedScanning = new Promise<void>((resolve) => { started = resolve; });
+    const allowCompletion = new Promise<void>((resolve) => { release = resolve; });
+    const signal = new AbortController().signal;
+    const dependencies = { db, read: storage.get, scan: async () => { started(); await allowCompletion; return 'CLEAN' as const; } };
+    const first = scanNextAttachment(dependencies, signal);
+    await startedScanning;
+    try {
+      expect(await scanNextAttachment(dependencies, signal)).toBeNull();
+      expect((await db.attachment.findUniqueOrThrow({ where: { id } })).scanStatus).toBe('QUARANTINED');
+    } finally { release(); }
+    expect(await first).toBe('CLEAN');
+    expect(await db.auditEvent.count({ where: { resourceId: id, action: 'ATTACHMENT_SCAN_COMPLETED' } })).toBe(1);
+    expect((await request(app).get(`/api/v1/attachments/${id}/download`).set('Cookie', cookie)).status).toBe(200);
+  });
+
+  it('keeps a digest mismatch and a scanner outage quarantined, with a retry cooldown', async () => {
+    const bytes = Buffer.from('a,b\n1,2');
+    const mismatch = await uploadForScan(bytes);
+    const outage = await uploadForScan(bytes);
+    const storage = localQuarantineStorage(quarantineDir);
+    const mismatchKey = (await db.attachment.findUniqueOrThrow({ where: { id: mismatch } })).storageKey;
+    const dependencies = { db, read: (key: string) => key === mismatchKey ? Promise.resolve(Buffer.from('changed')) : storage.get(key),
+      scan: async () => { throw new Error('test outage'); } };
+    const signal = new AbortController().signal;
+    expect(await scanNextAttachment(dependencies, signal)).toBe('QUARANTINED');
+    expect(await scanNextAttachment(dependencies, signal)).toBe('QUARANTINED');
+    expect(await scanNextAttachment(dependencies, signal)).toBeNull();
+    expect(await db.auditEvent.findMany({ where: { resourceId: { in: [mismatch, outage] }, action: 'ATTACHMENT_SCAN_FAILED' }, select: { reason: true } }))
+      .toEqual(expect.arrayContaining([{ reason: 'DIGEST_MISMATCH' }, { reason: 'SCANNER_UNAVAILABLE' }]));
+    expect(await db.attachment.count({ where: { id: { in: [mismatch, outage] }, scanStatus: 'QUARANTINED' } })).toBe(2);
+  });
+
+  it('releases the claim after interruption and accepts a later clean scan', async () => {
+    const id = await uploadForScan(Buffer.from('synthetic,record'));
+    const storage = localQuarantineStorage(quarantineDir);
+    const shutdown = new AbortController();
+    await expect(scanNextAttachment({ db, read: storage.get, scan: async () => {
+      shutdown.abort();
+      return 'CLEAN';
+    } }, shutdown.signal)).rejects.toThrow();
+    expect((await db.attachment.findUniqueOrThrow({ where: { id } })).scanStatus).toBe('QUARANTINED');
+    expect(await scanNextAttachment({ db, read: storage.get, scan: async () => 'CLEAN' }, new AbortController().signal)).toBe('CLEAN');
+  });
+
+  it.skipIf(!process.env.ASTRAK_CLAMSCAN || !process.env.ASTRAK_CLAM_DATABASE_DIR)(
+    'uses current ClamAV signatures on uploaded bytes and rejects the standard harmless test fixture',
+    async () => {
+      const clean = await uploadForScan(Buffer.from('code,hours\nscan-test,10'));
+      const standardTest = ['X5O!P%@AP[4\\PZX54(P^)7CC)7}', '$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*'].join('');
+      const infected = await uploadForScan(Buffer.from(standardTest));
+      const storage = localQuarantineStorage(quarantineDir);
+      const scan = clamAvScanner(process.env.ASTRAK_CLAMSCAN!, process.env.ASTRAK_CLAM_DATABASE_DIR!);
+      const signal = new AbortController().signal;
+      expect(await scanNextAttachment({ db, read: storage.get, scan }, signal)).toBe('CLEAN');
+      expect(await scanNextAttachment({ db, read: storage.get, scan }, signal)).toBe('REJECTED');
+      expect((await db.attachment.findUniqueOrThrow({ where: { id: clean } })).scanStatus).toBe('CLEAN');
+      expect((await db.attachment.findUniqueOrThrow({ where: { id: infected } })).scanStatus).toBe('REJECTED');
+      expect((await request(app).get(`/api/v1/attachments/${infected}/download`).set('Cookie', cookie)).status).toBe(409);
+    }, 65_000,
+  );
 }
 
 describe('Attachment content and filename validation', () => {

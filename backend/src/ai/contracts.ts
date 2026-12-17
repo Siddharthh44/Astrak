@@ -67,7 +67,8 @@ export type AIRequest = {
   signal?: AbortSignal;
 };
 
-export type AIProviderFailureCode = 'RATE_LIMITED' | 'UPSTREAM_TIMEOUT' | 'UPSTREAM_UNAVAILABLE' | 'INVALID_RESPONSE' | 'UNSUPPORTED_CAPABILITY' | 'UNKNOWN';
+export type AIProviderFailureCode = 'RATE_LIMITED' | 'QUOTA_EXHAUSTED' | 'INVALID_CREDENTIALS' | 'UNSUPPORTED_MODEL' | 'PROVIDER_UNAVAILABLE' | 'UPSTREAM_TIMEOUT' | 'UPSTREAM_UNAVAILABLE' | 'INVALID_RESPONSE' | 'INVALID_REQUEST' | 'TOOL_VALIDATION_FAILED' | 'UNSUPPORTED_CAPABILITY' | 'UNKNOWN';
+export type AIProviderAvailability = 'OPERATIONAL' | 'API_KEY_MISSING' | 'INVALID_CREDENTIALS' | 'UNSUPPORTED_MODEL' | 'PROVIDER_UNAVAILABLE' | 'RATE_LIMITED' | 'QUOTA_EXHAUSTED';
 export type AIContext = Readonly<Record<string, unknown>>;
 
 export class AIProviderError extends Error {
@@ -83,7 +84,9 @@ export class AIProviderError extends Error {
 
 export interface AIProvider {
   readonly alias: string;
+  readonly model?: string;
   readonly capabilities: Readonly<{ structuredOutput: boolean; toolCalling: boolean; streaming: boolean }>;
+  verifyAvailability?(signal: AbortSignal): Promise<AIProviderAvailability>;
   complete(request: AIProviderRequest, signal: AbortSignal): Promise<unknown>;
 }
 

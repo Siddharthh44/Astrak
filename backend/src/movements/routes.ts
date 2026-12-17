@@ -29,6 +29,7 @@ const cancel = action.pick({ expectedVersion: true, reason: true }).extend({ rea
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value);
 const query = z.object({
   page: z.coerce.number().int().min(1).default(1), pageSize: z.coerce.number().int().min(1).max(100).default(25),
+  q: z.string().trim().max(200).optional(),
   equipmentId: uuid.optional(), fromSiteId: uuid.optional(), toSiteId: uuid.optional(),
   status: z.enum(['REQUESTED', 'APPROVED', 'IN_TRANSIT', 'RECEIVED', 'CANCELLED']).optional(),
   from: day.optional(), to: day.optional(),
@@ -99,6 +100,27 @@ export function createMovementRouter(repository: AstrakRepository, db: PrismaCli
     if (q.fromSiteId) filters.push({ fromLocation: { path: ['siteId'], equals: q.fromSiteId } });
     if (q.toSiteId) filters.push({ toLocation: { path: ['siteId'], equals: q.toSiteId } });
     if (q.from || q.to) filters.push({ requestedAt: { ...(q.from ? { gte: new Date(`${q.from}T00:00:00+05:30`) } : {}), ...(q.to ? { lt: new Date(new Date(`${q.to}T00:00:00+05:30`).getTime() + 86_400_000) } : {}) } });
+    if (q.q) {
+      const term = q.q;
+      const or: Prisma.MovementWhereInput[] = [
+        { equipment: { is: { OR: [{ equipmentCode: { contains: term, mode: 'insensitive' } }, { name: { contains: term, mode: 'insensitive' } }] } } },
+        { reason: { contains: term, mode: 'insensitive' } },
+        { notes: { contains: term, mode: 'insensitive' } },
+        { fromLocation: { path: ['label'], string_contains: term } },
+        { toLocation: { path: ['label'], string_contains: term } },
+      ];
+      const [matchProjects, matchSites] = await Promise.all([
+        db.project.findMany({ where: { OR: [{ name: { contains: term, mode: 'insensitive' } }, { code: { contains: term, mode: 'insensitive' } }] }, select: { id: true } }),
+        db.site.findMany({ where: { OR: [{ name: { contains: term, mode: 'insensitive' } }, { code: { contains: term, mode: 'insensitive' } }] }, select: { id: true } }),
+      ]);
+      for (const project of matchProjects) {
+        or.push({ fromLocation: { path: ['projectId'], equals: project.id } }, { toLocation: { path: ['projectId'], equals: project.id } });
+      }
+      for (const site of matchSites) {
+        or.push({ fromLocation: { path: ['siteId'], equals: site.id } }, { toLocation: { path: ['siteId'], equals: site.id } });
+      }
+      filters.push({ OR: or });
+    }
     const where: Prisma.MovementWhereInput = { AND: filters };
     const [rows, total] = await db.$transaction([db.movement.findMany({ where, orderBy: [{ [q.sort]: q.order }, { id: q.order }], skip: (q.page - 1) * q.pageSize, take: q.pageSize }), db.movement.count({ where })]);
     res.json({ data: rows.map(dto), meta: { requestId: req.requestId, page: q.page, pageSize: q.pageSize, total, totalPages: Math.ceil(total / q.pageSize) } });

@@ -59,6 +59,8 @@ export const equipmentListQuerySchema = z.object({
   projectId: uuidSchema.optional(),
   siteId: uuidSchema.optional(),
   maintenanceLevel: maintenanceAlertLevelSchema.optional(),
+  availableToday: z.literal('true').optional().transform(value => value === 'true'),
+  deployedToday: z.literal('true').optional().transform(value => value === 'true'),
   availableFrom: z.string().date().optional(),
   availableThrough: z.string().date().optional(),
   sort: z.enum(['equipmentCode', 'name', 'currentStatus', 'createdAt', 'updatedAt']).default('equipmentCode'),

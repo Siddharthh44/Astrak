@@ -1,8 +1,14 @@
 import { timingSafeEqual } from 'node:crypto';
 import type { PrismaClient } from '@prisma/client';
-import { processOneOutbox } from './outbox.js';
+import { processOneOutbox, reconcileNotificationAlerts } from './outbox.js';
 
 export type SchedulerBatchResult = { processed: number; durationMs: number; durationLimitReached: boolean };
+
+export class SchedulerPhaseError extends Error {
+  constructor(readonly phase: 'reconcile' | 'deliver', cause: unknown) {
+    super('Scheduled notification phase failed.', { cause });
+  }
+}
 
 export function schedulerTokenMatches(authorization: string | undefined, configuredToken: string): boolean {
   if (!configuredToken || !authorization?.startsWith('Bearer ')) return false;
@@ -30,5 +36,16 @@ export async function runScheduledOutboxBatch(
 }
 
 export function createSchedulerInvocation(db: PrismaClient, options: { maxEvents: number; maxDurationMs: number }) {
-  return () => runScheduledOutboxBatch((remainingMs) => processOneOutbox(db, Math.max(100, remainingMs)), options);
+  return async () => {
+    try {
+      await reconcileNotificationAlerts(db);
+    } catch (error) {
+      throw new SchedulerPhaseError('reconcile', error);
+    }
+    try {
+      return await runScheduledOutboxBatch((remainingMs) => processOneOutbox(db, Math.max(100, remainingMs)), options);
+    } catch (error) {
+      throw new SchedulerPhaseError('deliver', error);
+    }
+  };
 }

@@ -59,6 +59,10 @@ graphify-out/
 docs/*credentials*.local.*
 **/*credential*.local.*
 **/*secret*.local.*
+**/playwright/.auth/
+**/storage-state*.json
+**/storageState*.json
+**/cookies.local.*
 
 # Private runtime data, backups, and generated report exports
 .vercel/

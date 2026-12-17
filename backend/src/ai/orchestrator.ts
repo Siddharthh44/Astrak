@@ -64,7 +64,10 @@ const providerTurnSchema = z.discriminatedUnion('kind', [
 ]);
 
 export class AIProvidersUnavailableError extends Error {
-  constructor() { super('Configured AI providers are unavailable.'); this.name = 'AIProvidersUnavailableError'; }
+  constructor(readonly failureCode = 'PROVIDER_NOT_CONFIGURED') {
+    super('Configured AI providers are unavailable.');
+    this.name = 'AIProvidersUnavailableError';
+  }
 }
 export class AICancelledError extends Error {
   constructor() { super('AI request was cancelled.'); this.name = 'AICancelledError'; }
@@ -78,7 +81,8 @@ export class AIConcurrencyLimitError extends Error {
 
 export type AIProviderHealth = {
   alias: string;
-  status: 'HEALTHY' | 'DEGRADED' | 'CIRCUIT_OPEN' | 'DISABLED' | 'UNCONFIGURED' | 'UNKNOWN';
+  model: string | null;
+  status: 'OPERATIONAL' | 'HEALTHY' | 'AI_DISABLED' | 'API_KEY_MISSING' | 'PROVIDER_NOT_CONFIGURED' | 'INVALID_CREDENTIALS' | 'UNSUPPORTED_MODEL' | 'PROVIDER_UNAVAILABLE' | 'RATE_LIMITED' | 'QUOTA_EXHAUSTED' | 'DEGRADED' | 'CIRCUIT_OPEN' | 'DISABLED' | 'UNCONFIGURED' | 'UNKNOWN';
   isPrimary: boolean;
   fallbackOrder: number | null;
   latencyMs: number | null;
@@ -108,7 +112,7 @@ export type AIOrchestratorOptions = {
   verifyRecords(actorId: string, records: readonly ScopedRecord[]): Promise<void>;
 };
 
-type RunResult = { result: AIResult; providerAlias: string; fallbackUsed: boolean; toolNames: string[]; records: ScopedRecord[]; usage: { inputTokens?: number; outputTokens?: number } | null };
+type RunResult = { result: AIResult; providerAlias: string; model: string | null; fallbackUsed: boolean; toolNames: string[]; records: ScopedRecord[]; usage: { inputTokens?: number; outputTokens?: number } | null };
 type ProviderHealthState = { failures: number; openUntil: number; lastSuccessAt: string | null; lastErrorCode: string | null; latencyMs: number | null };
 
 function refKey(type: string, id: string) { return `${type.toUpperCase()}:${id.toLowerCase()}`; }
@@ -216,7 +220,7 @@ export class AIOrchestrator {
       if (configured && state?.openUntil && state.openUntil > nowMs) status = 'CIRCUIT_OPEN';
       else if (configured && state?.failures) status = 'DEGRADED';
       else if (configured && state?.lastSuccessAt) status = 'HEALTHY';
-      return { alias, status, isPrimary: index === 0, fallbackOrder: index === 0 ? null : index, latencyMs: state?.latencyMs ?? null, lastSuccessAt: state?.lastSuccessAt ?? null, lastErrorCode: state?.lastErrorCode ?? null };
+      return { alias, model: this.providerByAlias.get(alias)?.model ?? null, status, isPrimary: index === 0, fallbackOrder: index === 0 ? null : index, latencyMs: state?.latencyMs ?? null, lastSuccessAt: state?.lastSuccessAt ?? null, lastErrorCode: state?.lastErrorCode ?? null };
     });
   }
 
@@ -238,25 +242,31 @@ export class AIOrchestrator {
       const aliases = this.aliases.filter((alias) => this.providerByAlias.has(alias));
       if (aliases.length === 0) throw new AIProvidersUnavailableError();
       let invalidProviderOutput = false;
+      let failureCode = 'PROVIDER_NOT_CONFIGURED';
       for (const alias of aliases) {
         if (requestSignal.controller.signal.aborted) throw new AICancelledError();
         const provider = this.providerByAlias.get(alias)!;
         const state = this.health.get(alias)!;
-        if (state.openUntil > Date.now()) continue;
+        if (state.openUntil > Date.now()) {
+          failureCode = 'CIRCUIT_OPEN';
+          continue;
+        }
         if (!provider.capabilities.structuredOutput) {
           state.lastErrorCode = 'UNSUPPORTED_CAPABILITY';
+          failureCode = state.lastErrorCode;
           continue;
         }
         const started = Date.now();
         try {
           const result = await this.runProvider(provider, request, requestSignal.controller.signal);
           state.failures = 0; state.openUntil = 0; state.lastSuccessAt = new Date().toISOString(); state.lastErrorCode = null; state.latencyMs = Date.now() - started;
-          return { ...result, providerAlias: alias, fallbackUsed: this.aliases[0] !== alias };
+          return { ...result, providerAlias: alias, model: provider.model ?? null, fallbackUsed: this.aliases[0] !== alias };
         } catch (error) {
           if (error instanceof ApiError || error instanceof AICancelledError || error instanceof AIOperationRejectedError) throw error;
           if (error instanceof AIProviderError && error.code === 'INVALID_RESPONSE') invalidProviderOutput = true;
           state.failures += 1;
           state.lastErrorCode = error instanceof AIProviderError ? error.code : 'UNKNOWN';
+          failureCode = state.lastErrorCode;
           state.latencyMs = Date.now() - started;
           if (state.failures >= this.options.failureThreshold) state.openUntil = Date.now() + this.options.circuitOpenSeconds * 1000;
           if (error instanceof AIProviderError && error.retryable) {
@@ -267,11 +277,12 @@ export class AIOrchestrator {
               try {
                 const retried = await this.runProvider(provider, request, requestSignal.controller.signal);
                 state.failures = 0; state.openUntil = 0; state.lastSuccessAt = new Date().toISOString(); state.lastErrorCode = null; state.latencyMs = Date.now() - started;
-                return { ...retried, providerAlias: alias, fallbackUsed: this.aliases[0] !== alias };
+                return { ...retried, providerAlias: alias, model: provider.model ?? null, fallbackUsed: this.aliases[0] !== alias };
               } catch (retryError) {
                 if (retryError instanceof ApiError || retryError instanceof AICancelledError || retryError instanceof AIOperationRejectedError) throw retryError;
                 if (retryError instanceof AIProviderError && retryError.code === 'INVALID_RESPONSE') invalidProviderOutput = true;
                 state.lastErrorCode = retryError instanceof AIProviderError ? retryError.code : 'UNKNOWN';
+                failureCode = state.lastErrorCode;
                 state.failures += 1;
                 if (state.failures >= this.options.failureThreshold) state.openUntil = Date.now() + this.options.circuitOpenSeconds * 1000;
                 if (!(retryError instanceof AIProviderError) || !retryError.retryable) break;
@@ -281,7 +292,7 @@ export class AIOrchestrator {
         }
       }
       if (invalidProviderOutput) throw new AIOperationRejectedError();
-      throw new AIProvidersUnavailableError();
+      throw new AIProvidersUnavailableError(failureCode);
     } finally {
       requestSignal.dispose();
       const remaining = Math.max(0, (this.inFlightByActor.get(request.actorId) ?? 1) - 1);
@@ -290,7 +301,7 @@ export class AIOrchestrator {
     }
   }
 
-  private async runProvider(provider: AIProvider, request: AIRequest, signal: AbortSignal): Promise<Omit<RunResult, 'providerAlias' | 'fallbackUsed'>> {
+  private async runProvider(provider: AIProvider, request: AIRequest, signal: AbortSignal): Promise<Omit<RunResult, 'providerAlias' | 'model' | 'fallbackUsed'>> {
     const records = new Map<string, ScopedRecord>();
     const usedToolNames: string[] = [];
     let usage: RunResult['usage'] = null;

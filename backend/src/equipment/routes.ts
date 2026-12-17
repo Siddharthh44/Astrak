@@ -16,7 +16,7 @@ export function createEquipmentRouter(repository: AstrakRepository) {
 
   router.get('/equipment', auth, requirePermission('equipment.read'), validate('query', equipmentListQuerySchema), async (req, res) => {
     const query = res.locals.validated.query as {
-      page: number; pageSize: number; q?: string; status?: string; projectId?: string; siteId?: string; sort: string; order: 'asc' | 'desc';
+      page: number; pageSize: number; q?: string; status?: string; projectId?: string; siteId?: string; availableToday?: boolean; deployedToday?: boolean; sort: string; order: 'asc' | 'desc';
     };
     if (query.siteId && !query.projectId) {
       throw badRequest([{ field: 'projectId', code: 'REQUIRED_FOR_SITE', message: 'projectId is required when siteId is supplied.' }]);
@@ -56,6 +56,7 @@ export function createEquipmentRouter(repository: AstrakRepository) {
   router.post('/equipment/:equipmentId/status-transitions', auth, requirePermission('equipment.update'), requireCsrf, validate('params', equipmentIdParams), validate('body', equipmentStatusTransitionSchema), async (req, res) => {
     const { equipmentId } = res.locals.validated.params as { equipmentId: string };
     const { toStatus, reason, expectedVersion } = res.locals.validated.body as { toStatus: string; reason: string; expectedVersion: number };
+    if (toStatus === 'DECOMMISSIONED') throw conflict('LIFECYCLE_REQUIRED', 'Use the dedicated decommission action.');
     const result = await repository.transitionEquipmentStatus(req.actor!, equipmentId, { toStatus, reason, expectedVersion }, req.requestId);
     res.json({ data: result, meta: { requestId: req.requestId } });
   });

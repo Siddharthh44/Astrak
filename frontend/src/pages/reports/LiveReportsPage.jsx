@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { useSearchParams } from 'react-router-dom';
 import { apiClient } from '../../api/client';
+import { useScopedOptions } from '../../api/scoped-options';
 import { useAuth } from '../../auth/useAuth';
 import { shouldPollJob, readExportResponse } from '../../api/jobs.js';
 import { PageHeader } from '../../components/ui/PageHeader';
@@ -39,10 +41,19 @@ export function LiveReportsPage() {
   const [form, setForm] = useState({ from: '', through: '', projectId: '', siteId: '' });
   const [filters, setFilters] = useState({});
   const [format, setFormat] = useState('CSV');
-  const [jobId, setJobId] = useState('');
-  const [jobFormat, setJobFormat] = useState('');
+  const [background, setBackground] = useState(false);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const jobId = searchParams.get('exportId') || '';
+  const setJobId = id => setSearchParams(current => {
+    const next = new URLSearchParams(current);
+    if (id) next.set('exportId', id);
+    else next.delete('exportId');
+    return next;
+  }, { replace: true });
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const projects = useScopedOptions('scoped-projects', hasPermission('projects.read'));
+  const sites = useScopedOptions('scoped-sites', hasPermission('sites.read'));
 
   const report = useQuery({
     queryKey: ['reports', type, page, filters],
@@ -53,19 +64,20 @@ export function LiveReportsPage() {
     queryKey: ['report-export', jobId],
     queryFn: () => apiClient.get(`/report-exports/${jobId}`),
     enabled: !!jobId,
-    refetchInterval: (q) => (shouldPollJob(q.state.data?.data?.data?.status) ? 3000 : false),
+    refetchInterval: ({ state }) => state.status !== 'error' && shouldPollJob(state.data?.data?.data?.status) ? 3000 : false,
   });
 
   const exportReport = async () => {
     setBusy(true);
     setMessage('');
     try {
-      const res = await apiClient.post('/report-exports', { type, format, filters }, { responseType: 'blob' });
+      const res = await apiClient.post('/report-exports', {
+        type, format, filters, ...(background ? { delivery: 'JOB' } : {}),
+      }, { responseType: 'blob' });
       const result = await readExportResponse(res);
       if (result.kind === 'job') {
         setJobId(result.job.id);
-        setJobFormat(format);
-        setMessage('Export queued. A configured worker must process it.');
+        setMessage('Export queued.');
       } else {
         download(result.blob, `astrak-${type.toLowerCase()}.${format.toLowerCase()}`);
         setJobId('');
@@ -82,12 +94,19 @@ export function LiveReportsPage() {
   };
 
   const getDownload = async () => {
+    const details = job.data?.data?.data;
+    if (!details?.downloadAvailable) return;
     setBusy(true);
     try {
       const res = await apiClient.get(`/report-exports/${jobId}/download`, { responseType: 'blob' });
-      download(res.data, `astrak-export.${jobFormat.toLowerCase()}`);
-    } catch {
-      setMessage('Download unavailable or access has changed.');
+      download(res.data, `astrak-${details.type.toLowerCase()}.${details.format.toLowerCase()}`);
+    } catch (error) {
+      if (error.response?.status === 410) {
+        setMessage('This export expired. Generate a new export to download the report.');
+        void job.refetch();
+      } else {
+        setMessage('Download unavailable or access has changed.');
+      }
     } finally {
       setBusy(false);
     }
@@ -96,6 +115,7 @@ export function LiveReportsPage() {
   const data = report.data?.data?.data;
   const meta = report.data?.data?.meta;
   const j = job.data?.data?.data;
+  const exportPending = !!jobId && !job.error && shouldPollJob(j?.status);
 
   const columns = (data?.columns || []).map((c) => ({
     key: c.key,
@@ -112,6 +132,7 @@ export function LiveReportsPage() {
           hasPermission('reports.export') && (
             <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
               <select
+                aria-label="Export format"
                 value={format}
                 onChange={(e) => setFormat(e.target.value)}
                 style={{ padding: '0.45rem 0.65rem', borderRadius: '6px', border: '1px solid var(--color-border)' }}
@@ -120,7 +141,8 @@ export function LiveReportsPage() {
                   <option key={f}>{f}</option>
                 ))}
               </select>
-              <button className="btn btn-primary" disabled={busy || !!report.error} onClick={exportReport}>
+              <label><input type="checkbox" checked={background} onChange={event => setBackground(event.target.checked)} /> Run in background</label>
+              <button className="btn btn-primary" disabled={busy || exportPending || !!report.error} onClick={exportReport}>
                 <Download size={15} /> {busy ? 'Exporting…' : 'Export'}
               </button>
             </div>
@@ -155,14 +177,20 @@ export function LiveReportsPage() {
         {[
           ['from', 'From', 'date'],
           ['through', 'Through', 'date'],
-          ['projectId', 'Project ID', 'text'],
-          ['siteId', 'Site ID', 'text'],
         ].map(([k, l, t]) => (
           <label key={k} className="filter-field">
             {l}
-            <input type={t} value={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.value })} />
+            <input type={t} min={k === 'through' ? form.from || undefined : undefined} value={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.value })} />
           </label>
         ))}
+        <label className="filter-field">Project <select value={form.projectId} onChange={e => setForm({ ...form, projectId: e.target.value, siteId: '' })}>
+          <option value="">All projects</option>
+          {projects.data?.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
+        </select></label>
+        <label className="filter-field">Site <select value={form.siteId} onChange={e => setForm({ ...form, siteId: e.target.value })}>
+          <option value="">All sites</option>
+          {sites.data?.filter(site => !form.projectId || site.projectId === form.projectId).map(site => <option key={site.id} value={site.id}>{site.name}</option>)}
+        </select></label>
         <button type="submit" className="btn btn-secondary btn-sm">
           Apply Filters
         </button>
@@ -173,7 +201,10 @@ export function LiveReportsPage() {
       {jobId && (
         <section className="card" style={{ padding: '1rem', marginBottom: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div>
-            <strong>Export Job</strong> · <StatusBadge status={j?.status || 'PENDING'} /> · <code>{jobId}</code>
+            <strong>Export Job</strong> · <StatusBadge status={j?.status || 'QUEUED'} /> · <code>{jobId}</code>
+            {job.error && <p role="alert">Export status is unavailable. <button onClick={() => job.refetch()}>Retry status</button></p>}
+            {j?.status === 'FAILED' && <p role="alert">Export processing failed. You can request a new export.</p>}
+            {j?.status === 'EXPIRED' && <p role="status">This export expired. Generate a new export to download the report.</p>}
           </div>
           {j?.downloadAvailable && (
             <button className="btn btn-primary btn-sm" disabled={busy} onClick={getDownload}>

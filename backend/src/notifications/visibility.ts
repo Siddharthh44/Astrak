@@ -4,7 +4,7 @@ export async function notificationVisibility(db:Prisma.TransactionClient|PrismaC
  const user=await db.user.findUnique({where:{id:userId},include:{grants:true,projectAccess:true,siteAccess:true}});
  if(!user||user.status!=='ACTIVE')return {id:{in:[]}};
  const permissions=effectivePermissions(user.role,user.grants);if(!permissions.includes('notifications.read'))return {id:{in:[]}};
- const global=user.role==='ADMINISTRATOR'||user.role==='PROJECT_DIRECTOR';
+ const global=user.role==='ADMINISTRATOR';
  const projects=user.projectAccess.map(x=>x.projectId),sites=user.siteAccess.map(x=>x.siteId),restricted=user.role==='SITE_SUPERVISOR'||sites.length>0;
  const scope=global?{}:{projectId:{in:projects},...(restricted?{siteId:{in:sites}}:{})};
  const result:{resourceType:{in:string[]};resourceId:{in:string[]}}[]=[];

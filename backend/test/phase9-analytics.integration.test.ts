@@ -86,6 +86,37 @@ if (!integrationEnabled) {
         expect((await request(app).get(url).query({ ...dates, siteId: 'invalid' }).set('Cookie', directorCookie)).status).toBe(400);
       }
     });
+    it('returns scoped dashboard aggregates for fleet, project, site and maintenance views', async () => {
+      for (const endpoint of ['fleet', 'projects', 'sites', 'maintenance']) {
+        const response = await request(app).get(`/api/v1/analytics/${endpoint}`).set('Cookie', cookie);
+        expect(response.status, `${endpoint}: ${JSON.stringify(response.body)}`).toBe(200);
+        expect(response.body.data).toBeTruthy();
+      }
+      const fleet = (await request(app).get('/api/v1/analytics/fleet').set('Cookie', cookie)).body.data;
+      expect(fleet.totals).toMatchObject({ equipment: expect.any(Number), available: expect.any(Number), deployed: expect.any(Number), verifiedHoursInPeriod: expect.any(Number), utilizationPercent: null });
+      expect(fleet.statusDistribution.length).toBeGreaterThan(0);
+      const projects = (await request(app).get('/api/v1/analytics/projects').set('Cookie', cookie)).body.data;
+      expect(projects.projects).toEqual(expect.any(Array));
+      expect(projects.utilizationTrend).toMatchObject({ labels: expect.any(Array), series: expect.any(Array) });
+      const sites = (await request(app).get('/api/v1/analytics/sites').set('Cookie', cookie)).body.data;
+      expect(sites).toMatchObject({ sites: expect.any(Array), idleEquipment: expect.any(Array), underutilizedEquipment: expect.any(Array) });
+      const maintenance = (await request(app).get('/api/v1/analytics/maintenance').set('Cookie', cookie)).body.data;
+      expect(maintenance.stateCounts).toMatchObject({ NORMAL: expect.any(Number), OVERDUE: expect.any(Number), NO_DATA: expect.any(Number) });
+      expect(maintenance.trends).toMatchObject({ labels: expect.any(Array), workOrdersCreated: expect.any(Array) });
+    });
+    it('applies dashboard filters and rejects invalid ranges and out-of-scope projects', async () => {
+      const project = await db.project.findFirst({ select: { id: true } });
+      expect(project).not.toBeNull();
+      const filtered = await request(app).get('/api/v1/analytics/fleet').query({ projectId: project!.id, status: 'IN_USE' }).set('Cookie', cookie);
+      expect(filtered.status, JSON.stringify(filtered.body)).toBe(200);
+      expect(filtered.body.data.totals.equipment).toBe(filtered.body.data.statusDistribution.reduce((sum: number, row: { count: number }) => sum + row.count, 0));
+      expect((await request(app).get('/api/v1/analytics/fleet').query({ from: '2026-12-31', through: '2026-01-01' }).set('Cookie', cookie)).status).toBe(400);
+      expect((await request(app).get('/api/v1/analytics/fleet').query({ status: 'NOT_A_STATUS' }).set('Cookie', cookie)).status).toBe(400);
+      const randomProject = randomUUID();
+      expect((await request(app).get('/api/v1/analytics/fleet').query({ projectId: randomProject }).set('Cookie', engineerCookie)).status).toBe(403);
+      expect((await request(app).get('/api/v1/analytics/fleet').query({ projectId: randomProject }).set('Cookie', directorCookie)).status).toBe(200);
+      expect((await request(app).get('/api/v1/analytics/fleet')).status).toBe(401);
+    });
     it('returns scoped demand shape and paged search matches', async () => {
       const demand = await request(app).get('/api/v1/analytics/demand').query({ from: '2026-01-01', through: '2027-12-31' }).set('Cookie', cookie);
       expect(demand.status, JSON.stringify(demand.body)).toBe(200);

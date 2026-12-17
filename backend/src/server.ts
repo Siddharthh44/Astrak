@@ -5,12 +5,14 @@ import { prisma } from './db/prisma.js';
 import { PrismaAstrakRepository } from './db/prisma-repository.js';
 import { PrismaWorkOrderRepository } from './maintenance/prisma-work-order-repository.js';
 import { startConfiguredOutboxWorker } from './notifications/outbox.js';
+import { createGroqProvider } from './ai/providers/groq.js';
 
 const app = createApp({
   repository: new PrismaAstrakRepository(prisma),
   db: prisma,
   workOrders: new PrismaWorkOrderRepository(prisma),
   databaseReady: () => assertSchemaCompatible(prisma),
+  aiProviders: [createGroqProvider({ apiKey: env.GROQ_API_KEY, model: env.GROQ_MODEL, timeoutMs: env.AI_TIMEOUT_MS })].filter((provider) => provider !== null),
 });
 
 const server = app.listen(env.PORT, () => {

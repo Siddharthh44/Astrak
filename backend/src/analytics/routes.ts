@@ -9,6 +9,8 @@ import { validate } from '../http/validation.js';
 import { whereScope } from '../requirements/routes.js';
 import { equipmentDto } from '../db/prisma-repository.js';
 import { resolveMaintenanceSchedule } from '../maintenance/schedule.js';
+import { equipmentStatusSchema } from '../http/schemas.js';
+import { fleetOverview, isGlobalActor, isSiteRestricted, maintenanceAnalytics, projectAnalytics, siteAnalytics, type AnalyticsFilters } from './aggregates.js';
 
 const day = z.string().date().refine((x) => {
   const parsed = new Date(`${x}T00:00:00.000Z`);
@@ -110,6 +112,27 @@ export function createAnalyticsRouter(repository: AstrakRepository, db: PrismaCl
     }).filter((r) => r.shortfallQuantity > 0);
     res.json({ data: { requirements: requirements.length, confirmedSupply: allocations.length, expectedSupply: allocations.length, shortfalls },
       meta: { requestId: req.requestId } });
+  });
+  const dashboardQuery = z.object({ from: day.optional(), through: day.optional(), projectId: uuid.optional(), siteId: uuid.optional(), categoryId: uuid.optional(), status: equipmentStatusSchema.optional() }).strict().refine((x) => !x.from || !x.through || x.from <= x.through);
+  const dashboardScope = (actor: Actor, q: z.infer<typeof dashboardQuery>) => {
+    if (!isGlobalActor(actor) && ((q.projectId && !actor.projectIds.includes(q.projectId)) || (q.siteId && isSiteRestricted(actor) && !actor.siteIds.includes(q.siteId)))) throw new ApiError(403, 'FORBIDDEN', 'The requested action is not permitted.');
+    return q as AnalyticsFilters;
+  };
+  router.get('/analytics/fleet', auth, requirePermission('reports.read'), validate('query', dashboardQuery), async (req, res) => {
+    const filters = dashboardScope(req.actor!, res.locals.validated.query as z.infer<typeof dashboardQuery>);
+    res.json({ data: await fleetOverview(db, req.actor!, filters), meta: { requestId: req.requestId } });
+  });
+  router.get('/analytics/projects', auth, requirePermission('reports.read'), validate('query', dashboardQuery), async (req, res) => {
+    const filters = dashboardScope(req.actor!, res.locals.validated.query as z.infer<typeof dashboardQuery>);
+    res.json({ data: await projectAnalytics(db, req.actor!, filters), meta: { requestId: req.requestId } });
+  });
+  router.get('/analytics/sites', auth, requirePermission('reports.read'), validate('query', dashboardQuery), async (req, res) => {
+    const filters = dashboardScope(req.actor!, res.locals.validated.query as z.infer<typeof dashboardQuery>);
+    res.json({ data: await siteAnalytics(db, req.actor!, filters), meta: { requestId: req.requestId } });
+  });
+  router.get('/analytics/maintenance', auth, requirePermission('reports.read'), validate('query', dashboardQuery), async (req, res) => {
+    const filters = dashboardScope(req.actor!, res.locals.validated.query as z.infer<typeof dashboardQuery>);
+    res.json({ data: await maintenanceAnalytics(db, req.actor!, filters), meta: { requestId: req.requestId } });
   });
   router.get('/search', auth, validate('query', searchQuery), async (req, res) => {
     const q = res.locals.validated.query as z.infer<typeof searchQuery>;

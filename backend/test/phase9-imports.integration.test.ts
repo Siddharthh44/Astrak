@@ -3,7 +3,7 @@ import { fork } from 'node:child_process';
 import { createServer } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import pino from 'pino';
 import { PrismaClient } from '@prisma/client';
@@ -285,7 +285,8 @@ if (!integrationEnabled) {
     expect((await db.importBatch.findUniqueOrThrow({ where: { id } })).status).toBe('QUEUED');
     expect(await db.project.findUnique({ where: { code } })).toBeNull();
     expect(await db.project.findUnique({ where: { code: otherCode } })).toBeNull();
-    expect(await processNextImportJob(db, id)).toBe(id);
+    // The PostgreSQL backend can detect the disconnected worker after the child exit.
+    await vi.waitFor(async () => expect(await processNextImportJob(db, id)).toBe(id), { timeout: 10_000 });
     expect(await processNextImportJob(db, id)).toBeNull();
     const project = await db.project.findUniqueOrThrow({ where: { code } });
     const otherProject = await db.project.findUniqueOrThrow({ where: { code: otherCode } });

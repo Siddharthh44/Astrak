@@ -10,18 +10,19 @@ import { ApiError, badRequest, notFound } from '../http/errors.js';
 import { authorizeReportScope, queryReportPage } from './report-data.js';
 import { renderCsv, renderPdf, renderXlsx } from './export-formats.js';
 import { assertJobScope, currentExportActor, exportJobDto, expireReportExportJob, scopeSnapshot } from './jobs.js';
-import { localReportExportStorage } from './storage.js';
+import { localReportExportStorage, type ReportExportStorage } from './storage.js';
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(s => !Number.isNaN(Date.parse(s)) && new Date(s).toISOString().slice(0, 10) === s);
 const type = z.enum(['EQUIPMENT_INVENTORY', 'ALLOCATIONS', 'MOVEMENTS', 'OPERATING_HOURS', 'UTILIZATION', 'MAINTENANCE_DUE', 'REPAIRS', 'REQUIREMENTS', 'IDLE_EQUIPMENT', 'AUDIT_ACTIVITY']);
 const filters = z.object({ from: date.optional(), through: date.optional(), projectId: z.string().uuid().optional(), siteId: z.string().uuid().optional() }).strict().refine(q => !q.from || !q.through || q.from <= q.through);
 const query = z.object({ type: type.optional(), page: z.coerce.number().int().min(1).default(1), pageSize: z.coerce.number().int().min(1).max(100).default(25), from: date.optional(), through: date.optional(), projectId: z.string().uuid().optional(), siteId: z.string().uuid().optional() }).strict().refine(q => !q.from || !q.through || q.from <= q.through);
-const exportBody = z.object({ type, format: z.enum(['CSV', 'XLSX', 'PDF']), filters, maxRows: z.number().int().min(1).max(25000).optional(), columns: z.array(z.string().min(1).max(80)).max(100).optional() }).strict();
+const exportBody = z.object({ type, format: z.enum(['CSV', 'XLSX', 'PDF']), filters, maxRows: z.number().int().min(1).max(25000).optional(), columns: z.array(z.string().min(1).max(80)).max(100).optional(), delivery: z.literal('JOB').optional() }).strict();
 const jobParams = z.object({ exportId: z.string().uuid() }).strict();
 export const requiresAsyncReportExport = (matchingRows: number) => matchingRows > 25000;
 
-export function createReportRouter(repository: AstrakRepository, db: PrismaClient) {
+export function createReportRouter(repository: AstrakRepository, db: PrismaClient, storage?: ReportExportStorage) {
   const router = Router(), auth = requireAuth(repository);
+  const exportStorage = () => storage ?? localReportExportStorage();
   const preview = async (req: any, res: any) => {
     const q = res.locals.validated.query as z.infer<typeof query>;
     const reportType = req.params.type ?? q.type;
@@ -39,8 +40,8 @@ export function createReportRouter(repository: AstrakRepository, db: PrismaClien
       if (!column) throw badRequest([{ field: 'columns', code: 'INVALID_COLUMN', message: 'Unsupported report column.' }]);
       return column;
     }) : first.columns;
-    if (requiresAsyncReportExport(first.total)) {
-      localReportExportStorage();
+    if (input.delivery === 'JOB' || requiresAsyncReportExport(first.total)) {
+      exportStorage();
       const job = await db.$transaction(async tx => {
         await authorizeMutation(tx, actor, 'reports.export');
         authorizeReportScope(actor, input.type, input.filters);
@@ -73,7 +74,7 @@ export function createReportRouter(repository: AstrakRepository, db: PrismaClien
   router.get('/report-exports/:exportId', auth, requirePermission('reports.export'), validate('params', jobParams), async (req, res) => {
     const job = await ownJob(req, res);
     if (job.expiresAt && job.expiresAt <= new Date()) {
-      await expireReportExportJob(db, localReportExportStorage(), job.id);
+      await expireReportExportJob(db, exportStorage(), job.id);
       const expired = await db.reportExportJob.findUniqueOrThrow({ where: { id: job.id } });
       res.json({ data: exportJobDto(expired), meta: { requestId: req.requestId } });
       return;
@@ -83,11 +84,11 @@ export function createReportRouter(repository: AstrakRepository, db: PrismaClien
   router.get('/report-exports/:exportId/download', auth, requirePermission('reports.export'), validate('params', jobParams), async (req, res) => {
     const job = await ownJob(req, res);
     if (job.expiresAt && job.expiresAt <= new Date()) {
-      await expireReportExportJob(db, localReportExportStorage(), job.id);
+      await expireReportExportJob(db, exportStorage(), job.id);
       throw new ApiError(410, 'EXPORT_EXPIRED', 'The report export has expired.');
     }
     if (job.status !== 'COMPLETED' || !job.storageKey) throw new ApiError(409, 'EXPORT_NOT_READY', 'The report export is not ready.');
-    const output = await localReportExportStorage().get(job.storageKey).catch(() => { throw new ApiError(503, 'EXPORT_STORAGE_UNAVAILABLE', 'The report export file is unavailable.'); });
+    const output = await exportStorage().get(job.storageKey).catch(() => { throw new ApiError(503, 'EXPORT_STORAGE_UNAVAILABLE', 'The report export file is unavailable.'); });
     const mediaType = job.format === 'CSV' ? 'text/csv' : job.format === 'XLSX' ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : 'application/pdf';
     res.setHeader('Content-Disposition', `attachment; filename="astrak-${job.type.toLowerCase()}.${job.format.toLowerCase()}"`);
     res.setHeader('Cache-Control', 'private, no-store');

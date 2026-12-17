@@ -8,7 +8,6 @@ import {
   Truck,
   Briefcase,
   MapPin,
-  CalendarCheck,
   ArrowLeftRight,
   Clock,
   Wrench,
@@ -22,9 +21,8 @@ import {
   ShieldCheck,
   User,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
-  PanelLeftClose,
-  PanelLeftOpen,
 } from 'lucide-react';
 
 export function Sidebar({ collapsed, onToggleCollapse, isMobileOpen, onCloseMobile }) {
@@ -56,8 +54,7 @@ export function Sidebar({ collapsed, onToggleCollapse, isMobileOpen, onCloseMobi
     {
       title: 'Operations',
       items: [
-        { label: 'Requirements', path: '/requirements', icon: ClipboardList, permission: PERMISSIONS.REQUIREMENTS_READ },
-        { label: 'Allocations', path: '/allocations', icon: CalendarCheck, permission: PERMISSIONS.ALLOCATIONS_READ },
+        { label: 'Requirements & Allocations', path: '/allocations', icon: ClipboardList, anyPermission: [PERMISSIONS.REQUIREMENTS_READ, PERMISSIONS.ALLOCATIONS_READ] },
         { label: 'Movement Logs', path: '/movements', icon: ArrowLeftRight, permission: PERMISSIONS.MOVEMENTS_READ },
         { label: 'Operating Hours', path: '/operating-hours', icon: Clock, permission: PERMISSIONS.READINGS_READ },
       ],
@@ -89,21 +86,19 @@ export function Sidebar({ collapsed, onToggleCollapse, isMobileOpen, onCloseMobi
 
   return (
     <aside className={`app-sidebar ${collapsed ? 'collapsed' : ''} ${isMobileOpen ? 'mobile-open' : ''}`}>
-      <div className="sidebar-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+      <div className="sidebar-header">
         <NavLink to="/dashboard" className="sidebar-brand" onClick={onCloseMobile}>
           <img src={logoImg} alt="Astrak" className="brand-logo" />
-          {!collapsed && <span>Astrak</span>}
         </NavLink>
         {onToggleCollapse && (
           <button
             type="button"
-            className="btn-icon"
+            className="btn-icon sidebar-collapse-btn"
             onClick={onToggleCollapse}
             title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            style={{ width: '28px', height: '28px' }}
           >
-            {collapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
+            {collapsed ? <ChevronRight size={16} /> : <ChevronLeft size={16} />}
           </button>
         )}
       </div>

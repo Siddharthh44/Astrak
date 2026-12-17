@@ -34,7 +34,7 @@ export function AuthProvider({ children }) {
       const res = await authApi.getSession();
       const sessionData = resolveSessionBootstrap(res.data?.data);
       setSessionUnavailable(false);
-      setSessionRetryAfter(0);
+        setSessionRetryAfter(0);
       if (sessionData.authenticated) {
         setUser(sessionData.user);
         setPermissions(sessionData.permissions);
@@ -118,6 +118,9 @@ export function AuthProvider({ children }) {
     },
     [permissions]
   );
+  const updateSessionName = useCallback((fullName) => {
+    setUser((current) => current ? { ...current, fullName } : current);
+  }, []);
 
   const value = useMemo(
     () => ({
@@ -134,9 +137,10 @@ export function AuthProvider({ children }) {
       login,
       logout,
       hasPermission,
+      updateSessionName,
       reloadSession: loadSession,
     }),
-    [user, permissions, scope, isLoading, sessionUnavailable, sessionRetryAfter, theme, toggleTheme, login, logout, hasPermission, loadSession]
+    [user, permissions, scope, isLoading, sessionUnavailable, sessionRetryAfter, theme, toggleTheme, login, logout, hasPermission, updateSessionName, loadSession]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

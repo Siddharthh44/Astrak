@@ -1,24 +1,39 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "git": {
+    "deploymentEnabled": {
+      "main": false,
+      "codex/astrak-neon-review": false
+    }
+  },
+  "regions": ["sin1"],
   "services": {
     "frontend": {
       "root": "frontend",
       "framework": "vite",
       "installCommand": "npm ci --include=dev",
       "buildCommand": "npm run build",
-      "outputDirectory": "dist"
+      "outputDirectory": "dist",
+      "routes": [
+        { "handle": "filesystem" },
+        { "src": "/.*", "dest": "/index.html" }
+      ]
     },
     "backend": {
       "root": "backend",
       "framework": "express",
       "entrypoint": "api/index.ts",
       "installCommand": "npm ci --include=dev",
-      "buildCommand": "npm run build"
+      "buildCommand": "npm run build:vercel"
     }
   },
   "rewrites": [
     { "source": "/api", "destination": { "service": "backend" } },
     { "source": "/api/(.*)", "destination": { "service": "backend" } },
     { "source": "/(.*)", "destination": { "service": "frontend" } }
+  ],
+  "crons": [
+    { "path": "/api/v1/internal/notifications/process", "schedule": "0 8 * * *" },
+    { "path": "/api/v1/internal/jobs/process", "schedule": "0 9 * * *" }
   ]
 }

@@ -4,7 +4,7 @@ import { ROLE_LABELS, ROLE_DESCRIPTIONS } from '../../utils/constants';
 import { authApi } from '../../api/auth.api';
 
 export function ProfilePage() {
-  const { user, role, permissions, scope, reloadSession } = useAuth();
+  const { user, role, permissions, scope, updateSessionName } = useAuth();
   const [fullName, setFullName] = useState(user?.fullName || '');
   const [profile, setProfile] = useState(user);
   const [loading, setLoading] = useState(true);
@@ -13,6 +13,7 @@ export function ProfilePage() {
   const [passwords, setPasswords] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' });
   const [passwordBusy, setPasswordBusy] = useState(false);
 
+  const userId = user?.id;
   useEffect(() => {
     let active = true;
     authApi.getProfile().then((res) => {
@@ -20,19 +21,21 @@ export function ProfilePage() {
       const data = res.data?.data;
       setProfile(data || user);
       setFullName(data?.fullName || user?.fullName || '');
-      setMessage('');
     }).catch((error) => {
       if (active) setMessage(error.response?.data?.error?.message || 'Unable to load profile from the server.');
     }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [user]);
+  }, [userId]);
 
   const save = async (event) => {
     event.preventDefault(); setSaving(true); setMessage('');
     try {
       const res = await authApi.updateProfile({ fullName: fullName.trim() });
-      setProfile(res.data?.data || { ...profile, fullName: fullName.trim() });
-      await reloadSession(); setMessage('Profile updated.');
+      const updated = res.data?.data || { ...profile, fullName: fullName.trim() };
+      setProfile(updated);
+      setFullName(updated.fullName);
+      updateSessionName(updated.fullName);
+      setMessage('Profile updated.');
     } catch (error) { setMessage(error.response?.data?.error?.message || 'Unable to update profile.'); }
     finally { setSaving(false); }
   };
@@ -46,7 +49,6 @@ export function ProfilePage() {
       await authApi.changePassword({ currentPassword: passwords.currentPassword, newPassword: passwords.newPassword });
       setPasswords({ currentPassword: '', newPassword: '', confirmPassword: '' });
       setMessage('Password changed. Other active sessions were revoked by the server.');
-      await reloadSession();
     } catch (error) { setMessage(error.response?.data?.error?.message || 'Unable to change password.'); }
     finally { setPasswordBusy(false); }
   };
