@@ -1,21 +1,32 @@
 import { apiClient } from './client';
 
+const CREATE_FIELDS = [
+  'equipmentCode',
+  'name',
+  'categoryId',
+  'type',
+  'manufacturer',
+  'make',
+  'model',
+  'serialNumber',
+  'assetTag',
+  'ownershipType',
+  'capacity',
+  'specifications',
+  'acquiredOn',
+  'currentStatus',
+  'currentProjectId',
+  'currentSiteId',
+  'maintenanceIntervalHours',
+  'responsibleDepartment',
+  'remarks',
+];
 
+const PATCH_FIELDS = CREATE_FIELDS.filter((field) => field !== 'equipmentCode' && field !== 'currentStatus');
 
-
-function supportedPayload(data = {}) {
+function pickFields(data = {}, fields) {
   return Object.fromEntries(
-    Object.entries({
-      equipmentCode: data.equipmentCode,
-      name: data.name,
-      categoryId: data.categoryId,
-      type: data.type,
-      specifications: data.specifications,
-      currentStatus: data.currentStatus,
-      currentProjectId: data.currentProjectId,
-      currentSiteId: data.currentSiteId,
-      maintenanceIntervalHours: data.maintenanceIntervalHours,
-    }).filter(([, value]) => value !== undefined)
+    fields.map((field) => [field, data[field]]).filter(([, value]) => value !== undefined)
   );
 }
 
@@ -47,21 +58,11 @@ export const equipmentApi = {
 
   async createEquipment(data) {
 
-    return apiClient.post('/equipment', supportedPayload(data));
+    return apiClient.post('/equipment', pickFields(data, CREATE_FIELDS));
   },
 
   async updateEquipment(id, data) {
-    const payload = Object.fromEntries(
-      Object.entries({
-        name: data.name,
-        categoryId: data.categoryId,
-        type: data.type,
-        specifications: data.specifications,
-        currentProjectId: data.currentProjectId,
-        currentSiteId: data.currentSiteId,
-      }).filter(([, value]) => value !== undefined)
-    );
 
-    return apiClient.patch(`/equipment/${id}`, payload);
+    return apiClient.patch(`/equipment/${id}`, pickFields(data, PATCH_FIELDS));
   },
 };

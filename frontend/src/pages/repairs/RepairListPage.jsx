@@ -1,12 +1,13 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { apiClient } from '../../api/client';
+import { apiClient, getApiError } from '../../api/client';
+import { affectedQueryRoots } from '../../api/query-sync.js';
 import { useAuth } from '../../auth/useAuth';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { DataTable } from '../../components/ui/DataTable';
 import { StatusBadge } from '../../components/ui/StatusBadge';
 import { Drawer } from '../../components/ui/Drawer';
-import { Plus } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Plus, RefreshCw, X } from 'lucide-react';
 
 const transitions = {
   REPORTED: ['AWAITING_INSPECTION', 'DIAGNOSIS_IN_PROGRESS', 'AWAITING_PARTS', 'UNDER_REPAIR', 'CANCELLED'],
@@ -16,6 +17,14 @@ const transitions = {
   UNDER_REPAIR: ['AWAITING_PARTS', 'AWAITING_VERIFICATION', 'COMPLETED', 'CANCELLED'],
   AWAITING_VERIFICATION: ['COMPLETED', 'UNDER_REPAIR'],
 };
+
+function apiErrorMessage(error) {
+  const apiError = getApiError(error);
+  const details = Array.isArray(apiError.details)
+    ? apiError.details.map((detail) => detail?.message).filter(Boolean)
+    : [];
+  return details.length ? details.join(' ') : apiError.message;
+}
 
 export function RepairListPage() {
   const { hasPermission } = useAuth();
@@ -31,7 +40,8 @@ export function RepairListPage() {
   const [nextStatus, setNextStatus] = useState('');
   const [reason, setReason] = useState('');
   const [condition, setCondition] = useState('');
-  const [message, setMessage] = useState('');
+  const [notice, setNotice] = useState(null);
+  const submittingRef = useRef(false);
 
   const rows = useQuery({
     queryKey: ['breakdowns', page],
@@ -44,31 +54,75 @@ export function RepairListPage() {
     enabled: hasPermission('equipment.read'),
   });
 
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(null), 6000);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
   const refresh = () => {
-    qc.invalidateQueries({ queryKey: ['breakdowns'] });
-    qc.invalidateQueries({ queryKey: ['equipment'] });
-    qc.invalidateQueries({ queryKey: ['maintenance-orders'] });
+    const roots = new Set(affectedQueryRoots('post', '/breakdowns'));
+    void qc.invalidateQueries({ predicate: ({ queryKey }) => roots.has(queryKey[0]) });
+  };
+
+  const resetReportForm = () => {
+    setEquipment('');
+    setDescription('');
+    setSeverity('MEDIUM');
+    setSafety('');
+    setImmediate('');
   };
 
   const save = useMutation({
     mutationFn: ({ url, body }) => apiClient.post(url, body),
-    onSuccess: () => {
-      setMessage('Saved.');
+    onMutate: () => {
+      submittingRef.current = true;
+      setNotice(null);
+    },
+    onSuccess: (_data, variables) => {
+      const reportedBreakdown = variables.url === '/breakdowns';
+      setNotice({
+        kind: 'success',
+        text: reportedBreakdown
+          ? 'Breakdown report submitted successfully.'
+          : variables.url.endsWith('/return-to-service')
+            ? 'Equipment returned to service.'
+            : 'Repair status updated successfully.',
+      });
+      if (reportedBreakdown) {
+        resetReportForm();
+        setPage(1);
+      }
       setShowReport(false);
       setSelected(null);
       setNextStatus('');
       setReason('');
       setCondition('');
+      refresh();
     },
-    onError: (e) => {
-      setMessage(
-        e.response?.status === 409
+    onError: (error, variables) => {
+      const status = error.response?.status;
+      const apiError = getApiError(error);
+      const isValidation = status === 400 || status === 422 || apiError.code === 'VALIDATION_ERROR';
+      setNotice({
+        kind: status === 409 || isValidation ? 'warning' : 'error',
+        text: status === 409
           ? 'This repair changed or the transition is no longer valid. Refresh and review.'
-          : e.response?.data?.error?.message || e.message
-      );
-      if (e.response?.status === 409) refresh();
+          : isValidation
+            ? `Please correct the submission: ${apiErrorMessage(error)}`
+            : apiErrorMessage(error),
+      });
+      if (status === 409) refresh();
+    },
+    onSettled: () => {
+      submittingRef.current = false;
     },
   });
+
+  const submit = (url, body) => {
+    if (submittingRef.current || save.isPending) return;
+    save.mutate({ url, body });
+  };
 
   const list = rows.data?.data?.data || [];
   const meta = rows.data?.data?.meta;
@@ -107,15 +161,54 @@ export function RepairListPage() {
         title="Breakdowns & Corrective Repairs"
         description="Reported breakdowns create a repair work order. Safety holds must be cleared through verified work before return to service."
         actions={
-          hasPermission('repairs.report') && (
-            <button className="btn btn-primary" onClick={() => setShowReport(true)}>
-              <Plus size={16} /> Report Breakdown
+          <>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={refresh}
+              disabled={rows.isFetching}
+              title="Refresh breakdown and repair records"
+            >
+              <RefreshCw size={14} className={rows.isFetching ? 'spin' : ''} />
+              <span>Refresh</span>
             </button>
-          )
+            {hasPermission('repairs.report') && (
+              <button className="btn btn-primary" onClick={() => setShowReport(true)}>
+                <Plus size={16} /> Report Breakdown
+              </button>
+            )}
+          </>
         }
       />
 
-      {message && <p role="status" style={{ marginBottom: '0.75rem' }}>{message}</p>}
+      {notice && (
+        <div
+          role="status"
+          aria-live="polite"
+          style={{
+            padding: '0.75rem 1rem',
+            marginBottom: '1rem',
+            borderRadius: 'var(--radius-md)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '0.75rem',
+            backgroundColor: notice.kind === 'success' ? 'var(--color-status-available-bg)' : 'var(--color-status-repair-bg)',
+            border: `1px solid ${notice.kind === 'success' ? 'var(--color-status-available-border)' : 'var(--color-status-repair-border)'}`,
+            color: notice.kind === 'success' ? 'var(--color-status-available-text)' : 'var(--color-status-repair-text)',
+            fontSize: '0.875rem',
+            fontWeight: 600,
+          }}
+        >
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem' }}>
+            {notice.kind === 'success' ? <CheckCircle2 size={16} /> : <AlertCircle size={16} />}
+            {notice.text}
+          </span>
+          <button type="button" className="btn-icon" style={{ padding: '0.25rem' }} onClick={() => setNotice(null)} aria-label="Dismiss notification">
+            <X size={14} />
+          </button>
+        </div>
+      )}
 
       <DataTable
         columns={columns}
@@ -141,15 +234,12 @@ export function RepairListPage() {
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            save.mutate({
-              url: '/breakdowns',
-              body: {
-                equipmentId,
-                description,
-                severity,
-                safetyImplications: safety || null,
-                immediateAction: immediate || null,
-              },
+            submit('/breakdowns', {
+              equipmentId,
+              description,
+              severity,
+              safetyImplications: safety || null,
+              immediateAction: immediate || null,
             });
           }}
           style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}
@@ -218,9 +308,10 @@ export function RepairListPage() {
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  save.mutate({
-                    url: `/breakdowns/${selected.id}/status`,
-                    body: { status: nextStatus, reason, expectedVersion: selected.version },
+                  submit(`/breakdowns/${selected.id}/status`, {
+                    status: nextStatus,
+                    reason,
+                    expectedVersion: selected.version,
                   });
                 }}
                 style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', paddingTop: '0.75rem', borderTop: '1px solid var(--color-border)' }}
@@ -249,9 +340,10 @@ export function RepairListPage() {
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  save.mutate({
-                    url: `/breakdowns/${selected.id}/return-to-service`,
-                    body: { returnedAt: new Date().toISOString(), condition, reason },
+                  submit(`/breakdowns/${selected.id}/return-to-service`, {
+                    returnedAt: new Date().toISOString(),
+                    condition,
+                    reason,
                   });
                 }}
                 style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', paddingTop: '0.75rem', borderTop: '1px solid var(--color-border)' }}

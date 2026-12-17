@@ -5,6 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import { maintenanceApi } from '../../api/maintenance.api';
 import { MaintenanceAlert } from '../../components/ui/MaintenanceAlert';
+import { Modal } from '../../components/ui/Modal';
 import { StatusBadge } from '../../components/ui/StatusBadge';
 import { getMaintenanceDisplay } from '../../utils/maintenanceCalc';
 import { useAuth } from '../../auth/useAuth';
@@ -636,30 +637,23 @@ export function MaintenanceListPage() {
       )}
 
       {/* Create Work Order Modal */}
-      {showCreateModal && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(0,0,0,0.5)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1000,
-            padding: '1rem',
-          }}
-        >
-          <div className="card" style={{ maxWidth: '560px', width: '100%', padding: '1.75rem', maxHeight: '90vh', overflowY: 'auto' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
-              <h2 style={{ fontSize: '1.25rem', fontWeight: 700 }}>Create Maintenance Work Order</h2>
-              <button
-                onClick={() => setShowCreateModal(false)}
-                style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--color-text-muted)' }}
-              >
-                <X size={20} />
-              </button>
-            </div>
-
+      <Modal
+        open={showCreateModal}
+        onClose={() => setShowCreateModal(false)}
+        title="Create Maintenance Work Order"
+        maxWidth="560px"
+        busy={creating}
+        footer={
+          <>
+            <button type="button" className="btn btn-secondary" onClick={() => setShowCreateModal(false)} disabled={creating}>
+              Cancel
+            </button>
+            <button type="submit" className="btn btn-primary" form="create-work-order-form" disabled={creating}>
+              {creating ? 'Creating Work Order...' : 'Create Work Order'}
+            </button>
+          </>
+        }
+      >
             {createError && (
               <div
                 style={{
@@ -676,7 +670,7 @@ export function MaintenanceListPage() {
               </div>
             )}
 
-            <form onSubmit={handleCreateOrder}>
+            <form id="create-work-order-form" onSubmit={handleCreateOrder}>
               <div style={{ marginBottom: '1rem' }}>
                 <label style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, marginBottom: '0.375rem' }}>
                   Target Equipment Unit *
@@ -789,51 +783,27 @@ export function MaintenanceListPage() {
                 </button>
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  onClick={() => setShowCreateModal(false)}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="btn btn-primary"
-                  disabled={creating}
-                >
-                  {creating ? 'Creating Work Order...' : 'Create Work Order'}
-                </button>
-              </div>
             </form>
-          </div>
-        </div>
-      )}
+      </Modal>
 
       {/* Complete Work Order Modal */}
-      {completingOrderId && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(0,0,0,0.5)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1000,
-            padding: '1rem',
-          }}
-        >
-          <div className="card" style={{ maxWidth: '500px', width: '100%', padding: '1.75rem' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
-              <h2 style={{ fontSize: '1.25rem', fontWeight: 700 }}>Submit Work Order Completion</h2>
-              <button
-                onClick={() => setCompletingOrderId(null)}
-                style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--color-text-muted)' }}
-              >
-                <X size={20} />
-              </button>
-            </div>
+      <Modal
+        open={!!completingOrderId}
+        onClose={() => setCompletingOrderId(null)}
+        title="Submit Work Order Completion"
+        maxWidth="500px"
+        busy={completing}
+        footer={
+          <>
+            <button type="button" className="btn btn-secondary" onClick={() => setCompletingOrderId(null)} disabled={completing}>
+              Cancel
+            </button>
+            <button type="submit" className="btn btn-primary" form="complete-work-order-form" disabled={completing}>
+              {completing ? 'Submitting to Backend...' : 'Submit for Verification'}
+            </button>
+          </>
+        }
+      >
 
             {completeError && (
               <div
@@ -851,7 +821,7 @@ export function MaintenanceListPage() {
               </div>
             )}
 
-            <form onSubmit={handleSubmitComplete}>
+            <form id="complete-work-order-form" onSubmit={handleSubmitComplete}>
               <div style={{ marginBottom: '1rem' }}>
                 <label style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, marginBottom: '0.375rem' }}>
                   Maintenance Hours at Completion *
@@ -913,48 +883,32 @@ export function MaintenanceListPage() {
                     ...current, { key: crypto.randomUUID(), name: '', quantity: '1', unit: '' },
                   ])}>Add part</button>
               </fieldset>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  onClick={() => setCompletingOrderId(null)}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="btn btn-primary"
-                  disabled={completing}
-                >
-                  {completing ? 'Submitting to Backend...' : 'Submit for Verification'}
-                </button>
-              </div>
             </form>
-          </div>
-        </div>
-      )}
+      </Modal>
 
       {/* Reject Verification Modal */}
-      {rejectingOrderId && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(0,0,0,0.5)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1000,
-            padding: '1rem',
-          }}
-        >
-          <div className="card" style={{ maxWidth: '440px', width: '100%', padding: '1.5rem' }}>
-            <h2 style={{ fontSize: '1.125rem', fontWeight: 700, marginBottom: '0.5rem', color: 'var(--color-priority-urgent)' }}>
-              Reject Work Order Completion
-            </h2>
-            <p style={{ fontSize: '0.8125rem', color: 'var(--color-text-secondary)', marginBottom: '1rem' }}>
-              A rejected completion requires a specific reason and returns the work order to IN_PROGRESS.
-            </p>
+      <Modal
+        open={!!rejectingOrderId}
+        onClose={() => setRejectingOrderId(null)}
+        title="Reject Work Order Completion"
+        subtitle="A rejected completion requires a specific reason and returns the work order to IN_PROGRESS."
+        maxWidth="440px"
+        footer={
+          <>
+            <button type="button" className="btn btn-secondary" onClick={() => setRejectingOrderId(null)}>
+              Cancel
+            </button>
+            <button
+              type="submit"
+              form="reject-work-order-form"
+              className="btn"
+              style={{ backgroundColor: 'var(--color-priority-urgent)', color: '#fff' }}
+            >
+              Confirm Rejection
+            </button>
+          </>
+        }
+      >
 
             {rejectError && (
               <div
@@ -972,7 +926,7 @@ export function MaintenanceListPage() {
               </div>
             )}
 
-            <form onSubmit={handleRejectOrder}>
+            <form id="reject-work-order-form" onSubmit={handleRejectOrder}>
               <div style={{ marginBottom: '1.25rem' }}>
                 <label style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, marginBottom: '0.375rem' }}>
                   Rejection Reason *
@@ -986,27 +940,8 @@ export function MaintenanceListPage() {
                   style={{ width: '100%', padding: '0.5rem 0.75rem', borderRadius: 'var(--radius-md)', border: '1px solid var(--color-border)', backgroundColor: 'var(--color-surface)', outline: 'none' }}
                 />
               </div>
-
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  onClick={() => setRejectingOrderId(null)}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="btn"
-                  style={{ backgroundColor: 'var(--color-priority-urgent)', color: '#fff' }}
-                >
-                  Confirm Rejection
-                </button>
-              </div>
             </form>
-          </div>
-        </div>
-      )}
+      </Modal>
     </div>
   );
 }

@@ -13,8 +13,10 @@
     "test:browser:registry": "node test/registry-journeys.mjs"
   },
   "dependencies": {
+    "@radix-ui/react-popover": "^1.1.15",
     "@tanstack/react-query": "^5.62.7",
     "axios": "^1.7.9",
+    "cmdk": "^1.1.1",
     "date-fns": "^4.1.0",
     "jspdf": "^2.5.2",
     "lucide-react": "^0.468.0",

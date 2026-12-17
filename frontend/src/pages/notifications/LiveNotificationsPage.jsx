@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { NavLink } from 'react-router-dom';
 import { notificationsApi } from '../../api/notifications.api';
 import { PageHeader } from '../../components/ui/PageHeader';
@@ -17,6 +17,7 @@ function resourceIcon(type) {
 }
 
 export function LiveNotificationsPage() {
+  const queryClient = useQueryClient();
   const [page, setPage] = useState(1);
   const [status, setStatus] = useState('');
   const [category, setCategory] = useState('');
@@ -30,6 +31,9 @@ export function LiveNotificationsPage() {
 
   const mutation = useMutation({
     mutationFn: (id) => (id ? notificationsApi.markRead(id) : notificationsApi.markAllRead()),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['notifications'] });
+    },
   });
 
   const items = list.data?.data?.data || [];
@@ -152,7 +156,7 @@ export function LiveNotificationsPage() {
                   </div>
                   <div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                      <strong style={{ fontSize: '0.95rem' }}>{n.title}</strong>
+                      {dest ? <NavLink to={dest} style={{ fontSize: '0.95rem', fontWeight: 700 }}>{n.title}</NavLink> : <strong style={{ fontSize: '0.95rem' }}>{n.title}</strong>}
                       <StatusBadge status={n.status} />
                       {n.severity && n.severity !== 'LOW' && <StatusBadge status={n.severity} />}
                     </div>

@@ -12,16 +12,16 @@ const endpoints = {
   'scoped-requirements': '/requirements',
 };
 
-export function useScopedOptions(resource, enabled = true) {
+export function useScopedOptions(resource, enabled = true, params = {}) {
   return useQuery({
-    queryKey: [resource],
+    queryKey: [resource, params],
     enabled,
     queryFn: async ({ signal }) => {
       const rows = [];
       let page = 1;
       let totalPages;
       do {
-        const response = await apiClient.get(endpoints[resource], { params: { page, pageSize: 100 }, signal });
+        const response = await apiClient.get(endpoints[resource], { params: { page, pageSize: 100, ...params }, signal });
         const { items, meta } = readPageResponse(response);
         rows.push(...items);
         totalPages = meta?.totalPages || 1;

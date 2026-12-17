@@ -6,14 +6,15 @@ import { calculateMaintenanceSummary } from '../readings/maintenance.js';
 import { resolveMaintenanceSchedule } from '../maintenance/schedule.js';
 
 export const OUTBOX_MAX_ATTEMPTS=8;
+export const MAINTENANCE_UPCOMING_WINDOW_HOURS=25;
 export const retryDelayMs=(attempt:number)=>Math.min(60_000*2**Math.max(0,Math.min(attempt-1,6)),3_600_000);
 
 type Event = { key: string; recipients: string[]; kind: string; title: string; message: string; resourceType: string; resourceId: string; severity?: 'LOW'|'MEDIUM'|'HIGH'|'CRITICAL'; relevantAt?: Date | null; suggestedAction?: string | null };
 
 export async function scopedRecipients(tx: Prisma.TransactionClient, projectId: string | null, siteId: string | null, options: { roles?: HumanRole[]; ids?: string[]; permission?: string; excludeId?: string }) {
-  if (!projectId) return [];
-  const users=await tx.user.findMany({where:{status:'ACTIVE',...(options.roles?{role:{in:options.roles}}:{}),...(options.ids?{id:{in:options.ids}}:{}),projectAccess:{some:{projectId}}},include:{siteAccess:true,grants:true}});
-  return users.filter(u=>u.id!==options.excludeId && effectivePermissions(u.role,u.grants).includes('notifications.read') && (!options.permission || effectivePermissions(u.role,u.grants).includes(options.permission as any)) && (u.role==='SITE_SUPERVISOR' ? !!siteId&&u.siteAccess.some(s=>s.siteId===siteId) : !u.siteAccess.length||!siteId||u.siteAccess.some(s=>s.siteId===siteId))).map(u=>u.id);
+  const eligibleScope=projectId?[{role:'ADMINISTRATOR' as const},{projectAccess:{some:{projectId}}}]:[{role:'ADMINISTRATOR' as const}];
+  const users=await tx.user.findMany({where:{status:'ACTIVE',...(options.roles?{role:{in:options.roles}}:{}),...(options.ids?{id:{in:options.ids}}:{}),OR:eligibleScope},include:{siteAccess:true,grants:true}});
+  return users.filter(u=>u.id!==options.excludeId && effectivePermissions(u.role,u.grants).includes('notifications.read') && (!options.permission || effectivePermissions(u.role,u.grants).includes(options.permission as any)) && (u.role==='ADMINISTRATOR'||(u.role==='SITE_SUPERVISOR' ? !!siteId&&u.siteAccess.some(s=>s.siteId===siteId) : !u.siteAccess.length||!!siteId&&u.siteAccess.some(s=>s.siteId===siteId)))).map(u=>u.id);
 }
 
 export async function enqueueNotifications(tx: Prisma.TransactionClient, event: Event) {
@@ -24,9 +25,9 @@ export async function enqueueNotifications(tx: Prisma.TransactionClient, event: 
 
 export async function enqueueMaintenanceAlert(tx: Prisma.TransactionClient, equipment: {id:string;equipmentCode:string;name:string;currentProjectId:string|null;currentSiteId:string|null;latestVerifiedHours:Prisma.Decimal|null;lastMaintenanceHours:Prisma.Decimal|null;maintenanceIntervalHours:Prisma.Decimal}) {
   const schedule=await resolveMaintenanceSchedule(tx,equipment.id,Number(equipment.maintenanceIntervalHours));
-  const summary=calculateMaintenanceSummary({id:equipment.id,currentProjectId:equipment.currentProjectId,currentSiteId:equipment.currentSiteId,latestVerifiedHours:equipment.latestVerifiedHours===null?null:Number(equipment.latestVerifiedHours),lastMaintenanceHours:equipment.lastMaintenanceHours===null?null:Number(equipment.lastMaintenanceHours),maintenanceIntervalHours:schedule.intervalHours,upcomingAtOrBelowHours:schedule.upcomingAtOrBelowHours});
+  const summary=calculateMaintenanceSummary({id:equipment.id,currentProjectId:equipment.currentProjectId,currentSiteId:equipment.currentSiteId,latestVerifiedHours:equipment.latestVerifiedHours===null?null:Number(equipment.latestVerifiedHours),lastMaintenanceHours:equipment.lastMaintenanceHours===null?null:Number(equipment.lastMaintenanceHours),maintenanceIntervalHours:schedule.intervalHours,upcomingAtOrBelowHours:MAINTENANCE_UPCOMING_WINDOW_HOURS});
   if(!['UPCOMING','DUE','OVERDUE'].includes(summary.alertLevel??''))return;
-  const recipients=await scopedRecipients(tx,equipment.currentProjectId,equipment.currentSiteId,{roles:['MAINTENANCE_ENGINEER','PROJECT_DIRECTOR'],permission:'maintenance.read'});
+  const recipients=await scopedRecipients(tx,equipment.currentProjectId,equipment.currentSiteId,{roles:['ADMINISTRATOR','MAINTENANCE_ENGINEER','PROJECT_DIRECTOR'],permission:'maintenance.read'});
   const [project,site]=await Promise.all([
     equipment.currentProjectId?tx.project.findUnique({where:{id:equipment.currentProjectId},select:{name:true}}):null,
     equipment.currentSiteId?tx.site.findUnique({where:{id:equipment.currentSiteId},select:{name:true}}):null,

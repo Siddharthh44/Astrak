@@ -26,3 +26,10 @@ test('queued imports and previews leave domain data alone; completion refreshes 
 test('notification writes refresh both list and unread count under the same root', () => {
   assert.deepEqual(affectedQueryRoots('post', '/notifications/read-all'), ['notifications']);
 });
+
+test('breakdown writes refresh repair records and related operational consumers', () => {
+  const roots = affectedQueryRoots('post', '/breakdowns');
+  for (const root of ['breakdowns', 'scoped-breakdowns', 'repair-equipment', 'equipment', 'maintenance-summary', 'scoped-work-orders', 'dashboard', 'reports', 'notifications']) {
+    assert.ok(roots.includes(root), root);
+  }
+});

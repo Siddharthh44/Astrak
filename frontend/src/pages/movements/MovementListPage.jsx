@@ -1,19 +1,25 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '../../api/client';
 import { useAuth } from '../../auth/useAuth';
+import { useScopedOptions } from '../../api/scoped-options';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { DataTable } from '../../components/ui/DataTable';
 import { StatusBadge } from '../../components/ui/StatusBadge';
-import { Drawer } from '../../components/ui/Drawer';
+import { Modal } from '../../components/ui/Modal';
+import { Combobox } from '../../components/ui/Combobox';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
-import { Plus, ArrowRight } from 'lucide-react';
+import { Plus, ArrowRight, Search } from 'lucide-react';
+
+const MOVABLE_STATUSES = ['AVAILABLE', 'IDLE'];
 
 export function MovementListPage() {
   const { hasPermission, user } = useAuth();
   const qc = useQueryClient();
   const [page, setPage] = useState(1);
   const [statusFilter, setStatusFilter] = useState('');
+  const [searchTerm, setSearchTerm] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [showCreate, setShowCreate] = useState(false);
   const [cancelTarget, setCancelTarget] = useState(null);
   const [cancelReason, setCancelReason] = useState('');
@@ -22,34 +28,52 @@ export function MovementListPage() {
   const [siteId, setSiteId] = useState('');
   const [why, setWhy] = useState('');
 
-  const rows = useQuery({
-    queryKey: ['movements', page, statusFilter],
-    queryFn: () => apiClient.get('/movements', { params: { page, pageSize: 25, ...(statusFilter ? { status: statusFilter } : {}) } }),
-  });
-  const equipment = useQuery({
-    queryKey: ['movement-equipment'],
-    queryFn: () => apiClient.get('/equipment', { params: { pageSize: 100 } }),
-    enabled: hasPermission('equipment.read'),
-  });
-  const projects = useQuery({
-    queryKey: ['movement-projects'],
-    queryFn: () => apiClient.get('/projects', { params: { pageSize: 100 } }),
-    enabled: hasPermission('projects.read'),
-  });
-  const sites = useQuery({
-    queryKey: ['movement-sites', projectId],
-    queryFn: () => apiClient.get('/sites', { params: { pageSize: 100, projectId } }),
-    enabled: !!projectId && hasPermission('sites.read'),
-  });
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setPage(1);
+      setDebouncedSearch(searchTerm);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchTerm]);
 
-  const list = (q) => q.data?.data?.data || [];
-  const eqMap = Object.fromEntries(list(equipment).map((e) => [e.id, e]));
-  const projMap = Object.fromEntries(list(projects).map((p) => [p.id, p]));
+  const rows = useQuery({
+    queryKey: ['movements', page, statusFilter, debouncedSearch],
+    queryFn: () => apiClient.get('/movements', {
+      params: {
+        page,
+        pageSize: 10,
+        q: debouncedSearch || undefined,
+        ...(statusFilter ? { status: statusFilter } : {}),
+      },
+    }),
+  });
+  const equipment = useScopedOptions('scoped-equipment', hasPermission('equipment.read'));
+  const projects = useScopedOptions('scoped-projects', hasPermission('projects.read'));
+  const sites = useScopedOptions('scoped-sites', !!projectId && hasPermission('sites.read'), { projectId });
+
+  const equipmentRows = equipment.data || [];
+  const eqMap = Object.fromEntries(equipmentRows.map((e) => [e.id, e]));
+  const projMap = Object.fromEntries((projects.data || []).map((p) => [p.id, p]));
   const selected = eqMap[equipmentId];
+
+  const eligibleEquipment = equipmentRows.filter((e) => MOVABLE_STATUSES.includes(e.currentStatus));
+  const equipmentOptions = eligibleEquipment.map((e) => ({
+    value: e.id,
+    label: `${e.equipmentCode} — ${e.name}`,
+  }));
+  const projectOptions = [
+    { value: '', label: 'Pool without project' },
+    ...(projects.data || []).map((p) => ({ value: p.id, label: p.name, hint: p.code })),
+  ];
+  const siteOptions = [
+    { value: '', label: 'Project pool' },
+    ...(sites.data || []).map((s) => ({ value: s.id, label: s.name, hint: s.code })),
+  ];
 
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ['movements'] });
     qc.invalidateQueries({ queryKey: ['equipment'] });
+    qc.invalidateQueries({ queryKey: ['scoped-equipment'] });
   };
 
   const create = useMutation({
@@ -76,6 +100,7 @@ export function MovementListPage() {
       setProjectId('');
       setSiteId('');
       setShowCreate(false);
+      refresh();
     },
   });
 
@@ -99,7 +124,7 @@ export function MovementListPage() {
     return loc.siteId ? `${pName} / ${loc.siteId.slice(0, 8)}` : pName;
   };
 
-  const items = list(rows);
+  const items = rows.data?.data?.data || [];
   const meta = rows.data?.data?.meta;
 
   const columns = [
@@ -199,6 +224,29 @@ export function MovementListPage() {
       />
 
       <div className="filter-bar">
+        <label className="filter-field" style={{ flex: '1 1 280px' }}>
+          Search
+          <span style={{ position: 'relative', display: 'block' }}>
+            <Search
+              size={14}
+              style={{
+                position: 'absolute',
+                left: '0.6rem',
+                top: '50%',
+                transform: 'translateY(-50%)',
+                color: 'var(--color-text-muted)',
+                pointerEvents: 'none',
+              }}
+            />
+            <input
+              type="text"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              placeholder="Equipment code, name, project, site, or reference…"
+              style={{ width: '100%', paddingLeft: '1.9rem' }}
+            />
+          </span>
+        </label>
         <label className="filter-field">
           Status
           <select
@@ -240,31 +288,49 @@ export function MovementListPage() {
         onPageChange={setPage}
       />
 
-      <Drawer
+      <Modal
         open={showCreate}
         onClose={() => setShowCreate(false)}
         title="Request Independent Movement"
         subtitle="Allocation-linked movements are controlled from the Allocations workspace."
+        maxWidth="560px"
+        busy={create.isPending}
+        footer={
+          <>
+            <button type="button" className="btn btn-secondary" onClick={() => setShowCreate(false)} disabled={create.isPending}>
+              Cancel
+            </button>
+            <button type="submit" form="create-movement-form" className="btn btn-primary" disabled={create.isPending || !selected || !eligibleEquipment.some((e) => e.id === equipmentId)}>
+              {create.isPending ? 'Submitting…' : 'Request Movement'}
+            </button>
+          </>
+        }
       >
         <form
           id="create-movement-form"
           onSubmit={(e) => {
             e.preventDefault();
-            create.mutate();
+            if (selected && eligibleEquipment.some((e) => e.id === equipmentId) && why.trim()) create.mutate();
           }}
           style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}
         >
           <label className="filter-field">
             Equipment *
-            <select required value={equipmentId} onChange={(e) => setEquipmentId(e.target.value)}>
-              <option value="">Select equipment</option>
-              {list(equipment).map((e) => (
-                <option key={e.id} value={e.id}>
-                  {e.equipmentCode} — {e.name}
-                </option>
-              ))}
-            </select>
+            <Combobox
+              value={equipmentId}
+              onChange={setEquipmentId}
+              options={equipmentOptions}
+              placeholder={equipment.isLoading ? 'Loading equipment…' : 'Select equipment'}
+              searchPlaceholder="Search name or code…"
+              emptyText="No eligible equipment found."
+              loading={equipment.isLoading}
+            />
           </label>
+          {equipment.error && (
+            <p role="alert" style={{ color: 'var(--color-danger)', fontSize: '0.8rem', margin: 0 }}>
+              Unable to load equipment options.
+            </p>
+          )}
 
           {selected && (
             <div style={{ padding: '0.75rem', background: 'var(--color-surface-raised)', borderRadius: '8px', fontSize: '0.85rem' }}>
@@ -275,49 +341,50 @@ export function MovementListPage() {
 
           <label className="filter-field">
             Destination Project
-            <select
+            <Combobox
               value={projectId}
-              onChange={(e) => {
-                setProjectId(e.target.value);
+              onChange={(value) => {
+                setProjectId(value);
                 setSiteId('');
               }}
-            >
-              <option value="">Pool without project</option>
-              {list(projects).map((p) => (
-                <option value={p.id} key={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
+              options={projectOptions}
+              placeholder="Pool without project"
+              searchPlaceholder="Search project name or code…"
+              emptyText="No projects found."
+              loading={projects.isLoading}
+            />
           </label>
+          {projects.error && (
+            <p role="alert" style={{ color: 'var(--color-danger)', fontSize: '0.8rem', margin: 0 }}>
+              Unable to load project options.
+            </p>
+          )}
 
           <label className="filter-field">
             Destination Site
-            <select value={siteId} onChange={(e) => setSiteId(e.target.value)} disabled={!projectId}>
-              <option value="">Project pool</option>
-              {list(sites).map((s) => (
-                <option value={s.id} key={s.id}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
+            <Combobox
+              value={siteId}
+              onChange={setSiteId}
+              options={siteOptions}
+              placeholder={projectId ? 'Project pool' : 'Select a project first'}
+              searchPlaceholder="Search site name or code…"
+              emptyText="No sites found."
+              loading={sites.isLoading}
+              disabled={!projectId}
+            />
           </label>
+          {sites.error && (
+            <p role="alert" style={{ color: 'var(--color-danger)', fontSize: '0.8rem', margin: 0 }}>
+              Unable to load site options.
+            </p>
+          )}
 
           <label className="filter-field">
             Reason *
             <input required value={why} onChange={(e) => setWhy(e.target.value)} placeholder="Operational transfer reason" />
           </label>
-
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.5rem' }}>
-            <button type="button" className="btn btn-secondary" onClick={() => setShowCreate(false)}>
-              Cancel
-            </button>
-            <button type="submit" className="btn btn-primary" disabled={create.isPending || !selected}>
-              {create.isPending ? 'Submitting…' : 'Request Movement'}
-            </button>
-          </div>
         </form>
-      </Drawer>
+      </Modal>
 
       <ConfirmDialog
         open={!!cancelTarget}

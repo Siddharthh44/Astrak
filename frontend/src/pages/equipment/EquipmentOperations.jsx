@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import { apiClient } from '../../api/client';
 import { useAuth } from '../../auth/useAuth';
@@ -37,7 +37,7 @@ export function EquipmentOperations() {
 
   const fleet = useQuery({
     queryKey: ['fleet-categories', category, page],
-    queryFn: () => apiClient.get('/equipment', { params: { page, pageSize: 25, ...(category ? { categoryId: category } : {}) } }),
+    queryFn: () => apiClient.get('/equipment', { params: { page, pageSize: 10, ...(category ? { categoryId: category } : {}) } }),
   });
 
   const detail = useQuery({
@@ -73,6 +73,11 @@ export function EquipmentOperations() {
 
   const rows = fleet.data?.data?.data || [];
   const meta = fleet.data?.data?.meta;
+  const totalPages = Math.max(meta?.totalPages || 0, 1);
+
+  useEffect(() => {
+    if (fleet.data && page > totalPages) setPage(totalPages);
+  }, [fleet.data, page, totalPages]);
   const cats = categories.data?.data?.data || [];
   const catNameById = Object.fromEntries(cats.map((c) => [c.id, c.name]));
   const item = detail.data?.data?.data;
@@ -98,7 +103,7 @@ export function EquipmentOperations() {
   ];
 
   return (
-    <section className="card" style={{ marginTop: '1.5rem', padding: '1.25rem' }}>
+    <section className="card" style={{ padding: '1.25rem' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '1rem', marginBottom: '1rem' }}>
         <div>
           <h2 style={{ margin: 0, fontSize: '1.125rem' }}>Categories, Details & Availability</h2>
@@ -171,7 +176,7 @@ export function EquipmentOperations() {
           setDrawerTab('overview');
         }}
         page={page}
-        totalPages={meta?.totalPages || 1}
+        totalPages={totalPages}
         total={meta?.total}
         onPageChange={setPage}
       />

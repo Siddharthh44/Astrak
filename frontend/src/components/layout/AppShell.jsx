@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { Suspense, useState } from 'react';
 import { Outlet } from 'react-router-dom';
 import { Sidebar } from './Sidebar';
 import { Topbar } from './Topbar';
@@ -34,7 +34,9 @@ export function AppShell() {
           onToggleCollapse={() => setCollapsed((prev) => !prev)}
         />
         <main className="app-content">
-          <Outlet />
+          <Suspense fallback={<p role="status">Loading page…</p>}>
+            <Outlet />
+          </Suspense>
         </main>
       </div>
     </div>

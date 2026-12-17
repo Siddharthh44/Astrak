@@ -2,6 +2,7 @@ import { ReadingCorrections } from './ReadingCorrections';
 import React, { useState } from 'react';
 import { Clock, Plus, CheckCircle, XCircle, AlertCircle, RefreshCw, Filter, Check, X } from 'lucide-react';
 import { StatusBadge } from '../../components/ui/StatusBadge';
+import { Modal } from '../../components/ui/Modal';
 import { useAuth } from '../../auth/useAuth';
 import { PERMISSIONS } from '../../auth/permissions';
 import { readingsApi } from '../../api/readings.api';
@@ -348,29 +349,23 @@ export function OperatingHourListPage() {
       </div>
 
       {/* Submit Reading Modal */}
-      {showSubmitModal && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(0,0,0,0.5)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1000,
-            padding: '1rem',
-          }}
-        >
-          <div className="card" style={{ maxWidth: '500px', width: '100%', padding: '1.75rem' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
-              <h2 style={{ fontSize: '1.25rem', fontWeight: 700 }}>Submit Operating Reading</h2>
-              <button
-                onClick={() => setShowSubmitModal(false)}
-                style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--color-text-muted)' }}
-              >
-                <X size={20} />
-              </button>
-            </div>
+      <Modal
+        open={showSubmitModal}
+        onClose={() => setShowSubmitModal(false)}
+        title="Submit Operating Reading"
+        maxWidth="500px"
+        busy={submitting}
+        footer={
+          <>
+            <button type="button" className="btn btn-secondary" onClick={() => setShowSubmitModal(false)} disabled={submitting}>
+              Cancel
+            </button>
+            <button type="submit" className="btn btn-primary" form="submit-reading-form" disabled={submitting || !selectedEquipment}>
+              {submitting ? 'Submitting to Backend...' : 'Submit Reading'}
+            </button>
+          </>
+        }
+      >
 
             {formError && (
               <div
@@ -388,7 +383,7 @@ export function OperatingHourListPage() {
               </div>
             )}
 
-            <form onSubmit={handleSubmitReading}>
+            <form id="submit-reading-form" onSubmit={handleSubmitReading}>
               <div style={{ marginBottom: '1rem' }}>
                 <label style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, marginBottom: '0.375rem' }}>
                   Equipment
@@ -461,48 +456,32 @@ export function OperatingHourListPage() {
                 />
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  onClick={() => setShowSubmitModal(false)}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="btn btn-primary"
-                  disabled={submitting || !selectedEquipment}
-                >
-                  {submitting ? 'Submitting to Backend...' : 'Submit Reading'}
-                </button>
-              </div>
             </form>
-          </div>
-        </div>
-      )}
+      </Modal>
 
       {/* Reject Reading Modal */}
-      {rejectingReadingId && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(0,0,0,0.5)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1000,
-            padding: '1rem',
-          }}
-        >
-          <div className="card" style={{ maxWidth: '440px', width: '100%', padding: '1.5rem' }}>
-            <h2 style={{ fontSize: '1.125rem', fontWeight: 700, marginBottom: '0.5rem', color: 'var(--color-priority-urgent)' }}>
-              Reject Operating Reading
-            </h2>
-            <p style={{ fontSize: '0.8125rem', color: 'var(--color-text-secondary)', marginBottom: '1rem' }}>
-              Please provide an explanatory reason for rejecting this meter submission. The submission will not update official operating hours.
-            </p>
+      <Modal
+        open={!!rejectingReadingId}
+        onClose={() => setRejectingReadingId(null)}
+        title="Reject Operating Reading"
+        subtitle="Please provide an explanatory reason for rejecting this meter submission. The submission will not update official operating hours."
+        maxWidth="440px"
+        footer={
+          <>
+            <button type="button" className="btn btn-secondary" onClick={() => setRejectingReadingId(null)}>
+              Cancel
+            </button>
+            <button
+              type="submit"
+              form="reject-reading-form"
+              className="btn"
+              style={{ backgroundColor: 'var(--color-priority-urgent)', color: '#fff' }}
+            >
+              Confirm Rejection
+            </button>
+          </>
+        }
+      >
 
             {rejectError && (
               <div
@@ -520,7 +499,7 @@ export function OperatingHourListPage() {
               </div>
             )}
 
-            <form onSubmit={handleReject}>
+            <form id="reject-reading-form" onSubmit={handleReject}>
               <div style={{ marginBottom: '1.25rem' }}>
                 <label style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, marginBottom: '0.375rem' }}>
                   Rejection Reason *
@@ -534,27 +513,8 @@ export function OperatingHourListPage() {
                   style={{ width: '100%', padding: '0.5rem 0.75rem', borderRadius: 'var(--radius-md)', border: '1px solid var(--color-border)', backgroundColor: 'var(--color-surface)', outline: 'none' }}
                 />
               </div>
-
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  onClick={() => setRejectingReadingId(null)}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="btn"
-                  style={{ backgroundColor: 'var(--color-priority-urgent)', color: '#fff' }}
-                >
-                  Confirm Rejection
-                </button>
-              </div>
             </form>
-          </div>
-        </div>
-      )}
+      </Modal>
     </div>
   );
 }
