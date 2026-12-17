@@ -1,5 +1,11 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "git": {
+    "deploymentEnabled": {
+      "main": false,
+      "codex/astrak-neon-review": false
+    }
+  },
   "regions": ["sin1"],
   "services": {
     "frontend": {
